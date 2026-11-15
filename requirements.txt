@@ -1,0 +1,7 @@
+PySide6
+numpy
+sounddevice
+soundfile
+python-dotenv
+ollama
+pytest

@@ -1,0 +1,1 @@
+Traditional chatbot interfaces require users to type queries and read responses. NOVA aims to provide a more natural conversational experience through voice interaction, allowing users to speak to an AI assistant and receive intelligent spoken responses through a desktop application.
