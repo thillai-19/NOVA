@@ -10,7 +10,7 @@ __pycache__/
 # Environment variables and secrets
 .env
 .env.*
-.env.example
+!.env.example
 
 # macOS
 .DS_Store
