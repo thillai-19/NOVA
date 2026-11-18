@@ -45,3 +45,5 @@ dist/
 *.safetensors
 datasets/
 data/
+.cache/
+ggml-small.en.bin

@@ -5,3 +5,5 @@ soundfile
 python-dotenv
 ollama
 pytest
+huggingface_hub
+jiwer

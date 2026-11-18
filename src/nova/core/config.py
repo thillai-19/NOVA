@@ -16,8 +16,8 @@ class Settings:
         "NOVA_LLM_PROVIDER", "ollama"
     )
 
-    ollama_model: str = os.getenv(
-        "NOVA_OLLAMA_MODEL", "qwen3:8b"
+    llm_model: str = os.getenv(
+        "NOVA_LLM_MODEL", "qwen3:8b"
     )
 
 
