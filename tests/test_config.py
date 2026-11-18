@@ -20,6 +20,6 @@ def test_llm_provider():
     ]
 
 
-def test_ollama_model():
-    assert isinstance(settings.ollama_model, str)
-    assert len(settings.ollama_model) > 0
+def test_llm_model():
+    assert isinstance(settings.llm_model, str)
+    assert len(settings.llm_model) > 0
