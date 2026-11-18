@@ -3,8 +3,9 @@ from nova.audio import AudioRecorder
 def main():
     recorder = AudioRecorder()
 
+    print("Starts Recording...")
     audio = recorder.record(
-        duration=5,
+        duration=20,
         output_path="experiments/test_audio.wav",
     )
 
