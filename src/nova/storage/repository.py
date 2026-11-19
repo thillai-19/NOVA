@@ -263,8 +263,12 @@ class ConversationRepository:
             ).fetchone()
 
             if not conv_row:
-                raise ValueError(
-                    f"Conversation {conversation_id} does not exist"
+                conn.execute(
+                    """
+                    INSERT INTO conversations (conversation_id, title)
+                    VALUES (?, ?)
+                    """,
+                    (conversation_id.strip(), "New Conversation"),
                 )
 
             cursor = conn.execute(

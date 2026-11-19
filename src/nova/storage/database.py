@@ -6,7 +6,7 @@ from typing import Generator
 
 
 class DatabaseManager:
-    CURRENT_SCHEMA_VERSION = 2
+    CURRENT_SCHEMA_VERSION = 3
 
     def __init__(
         self,
@@ -103,9 +103,12 @@ class DatabaseManager:
                     f"PRAGMA user_version = {self.CURRENT_SCHEMA_VERSION};"
                 )
 
-            # Rebuild FTS5 to synchronize its contents with messages.
+            # Rebuild FTS5 to synchronize its contents with messages and memories.
             conn.execute(
                 "INSERT INTO messages_fts(messages_fts) VALUES('rebuild');"
+            )
+            conn.execute(
+                "INSERT INTO memories_fts(memories_fts) VALUES('rebuild');"
             )
 
     def _create_base_schema(
@@ -283,6 +286,67 @@ class DatabaseManager:
             CREATE INDEX IF NOT EXISTS idx_memory_sources_msg
             ON memory_sources(message_id)
             """,
+
+            """
+            CREATE TABLE IF NOT EXISTS memory_embeddings (
+                memory_id TEXT PRIMARY KEY,
+                model TEXT NOT NULL,
+                dimensions INTEGER NOT NULL,
+                embedding TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (memory_id)
+                    REFERENCES user_memories(memory_id)
+                    ON DELETE CASCADE
+            )
+            """,
+
+            """
+            CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts
+            USING fts5(
+                memory_content,
+                content='user_memories',
+                content_rowid='rowid'
+            )
+            """,
+
+            """
+            CREATE TRIGGER IF NOT EXISTS memories_ai
+            AFTER INSERT ON user_memories
+            BEGIN
+                INSERT INTO memories_fts(rowid, memory_content)
+                VALUES (new.rowid, new.memory_content);
+            END
+            """,
+
+            """
+            CREATE TRIGGER IF NOT EXISTS memories_ad
+            AFTER DELETE ON user_memories
+            BEGIN
+                INSERT INTO memories_fts(
+                    memories_fts,
+                    rowid,
+                    memory_content
+                )
+                VALUES ('delete', old.rowid, old.memory_content);
+            END
+            """,
+
+            """
+            CREATE TRIGGER IF NOT EXISTS memories_au
+            AFTER UPDATE OF memory_content ON user_memories
+            BEGIN
+                INSERT INTO memories_fts(
+                    memories_fts,
+                    rowid,
+                    memory_content
+                )
+                VALUES ('delete', old.rowid, old.memory_content);
+
+                INSERT INTO memories_fts(rowid, memory_content)
+                VALUES (new.rowid, new.memory_content);
+            END
+            """,
         ]
 
         for statement in statements:
@@ -380,6 +444,77 @@ class DatabaseManager:
             END
             """
         )
+        
+    
+    def _migrate_2_to_3(self, conn: sqlite3.Connection) -> None:
+        """
+        Migration 2 -> 3:
+        - Add persistent memory embeddings.
+        - Add FTS5 indexing for user memories.
+        """
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS memory_embeddings (
+                memory_id TEXT PRIMARY KEY,
+                model TEXT NOT NULL,
+                dimensions INTEGER NOT NULL,
+                embedding TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (memory_id)
+                    REFERENCES user_memories(memory_id)
+                    ON DELETE CASCADE
+            )
+        """)
+
+        conn.execute("""
+            CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts
+            USING fts5(
+                memory_content,
+                content='user_memories',
+                content_rowid='rowid'
+            )
+        """)
+
+        conn.execute("""
+            CREATE TRIGGER IF NOT EXISTS memories_ai
+            AFTER INSERT ON user_memories
+            BEGIN
+                INSERT INTO memories_fts(rowid, memory_content)
+                VALUES (new.rowid, new.memory_content);
+            END
+        """)
+
+        conn.execute("""
+            CREATE TRIGGER IF NOT EXISTS memories_ad
+            AFTER DELETE ON user_memories
+            BEGIN
+                INSERT INTO memories_fts(
+                    memories_fts, rowid, memory_content
+                )
+                VALUES ('delete', old.rowid, old.memory_content);
+            END
+        """)
+
+        conn.execute("""
+            CREATE TRIGGER IF NOT EXISTS memories_au
+            AFTER UPDATE OF memory_content ON user_memories
+            BEGIN
+                INSERT INTO memories_fts(
+                    memories_fts, rowid, memory_content
+                )
+                VALUES ('delete', old.rowid, old.memory_content);
+
+                INSERT INTO memories_fts(rowid, memory_content)
+                VALUES (new.rowid, new.memory_content);
+            END
+        """)
+
+        conn.execute("""
+            INSERT INTO memories_fts(memories_fts)
+            VALUES ('rebuild')
+        """)
+
 
     def _run_migrations(
         self,
@@ -390,6 +525,7 @@ class DatabaseManager:
 
         migrations = {
             2: self._migrate_1_to_2,
+            3: self._migrate_2_to_3,
         }
 
         for version in range(from_version + 1, to_version + 1):

@@ -5,22 +5,30 @@ import subprocess
 import time
 import soundfile as sf
 from .models import TranscriptionResult
+from nova.core.config import settings
 
 
 class SpeechToText:
     def __init__(
         self,
-        model_path: str | Path,
-        executable_path: str | Path = "whisper-cli",
-        timeout: float = 60.0,
-        language: str = "en",
+        model_path: str | Path | None = None,
+        executable_path: str | Path | None = None,
+        timeout: float | None = None,
+        language: str | None = None,
     ):
-        self.model_path = Path(model_path)
-        self.executable_path = str(executable_path)
-        self.timeout = timeout
-        self.language = language
+        raw_model = model_path if model_path is not None else settings.whisper_model_path
+        if not str(raw_model).strip():
+            raise ValueError("Whisper model path must be a non-empty string or Path")
+        
+        self.model_path = Path(model_path if model_path is not None else settings.whisper_model_path)
+        self.executable_path = str(executable_path if executable_path is not None else settings.whisper_executable_path)
+        self.timeout = (timeout if timeout is not None else settings.whisper_timeout)
+        self.language = (language if language is not None else settings.whisper_language)
 
     def _resolve_executable(self) -> str:
+        if not self.executable_path or not self.executable_path.strip():
+            raise ValueError("Whisper executable path must be a non-empty string")
+        
         exe_path = Path(self.executable_path)
         if exe_path.is_file():
             return str(exe_path.resolve())

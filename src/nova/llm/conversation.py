@@ -1,149 +1,146 @@
-from typing import Optional, Protocol, runtime_checkable, Any
-from .models import LLMResponse
+
+import logging
+
+from nova.storage.database import DatabaseManager
+from nova.storage.memory import MemoryManager
+from nova.retrieval.context_builder import MemoryContextBuilder
+from nova.retrieval.extractor import extract_memories_from_text
+from nova.llm.models import ChatMessage
 
 
-@runtime_checkable
-class LLMClientProtocol(Protocol):
-    def chat(self, messages: list[dict[str, str]]) -> LLMResponse:
-        ...
-
-
-@runtime_checkable
-class ConversationRepositoryProtocol(Protocol):
-    def create_conversation(self, title: str = "New Conversation") -> str:
-        ...
-
-    def get_conversation(self, conversation_id: str) -> Optional[dict[str, Any]]:
-        ...
-
-    def save_exchange(
-        self,
-        conversation_id: str,
-        user_content: str,
-        assistant_content: str,
-        user_metadata: Optional[str] = None,
-        assistant_metadata: Optional[str] = None,
-    ) -> tuple[str, str]:
-        ...
-
-    def get_messages(self, conversation_id: str) -> list[dict[str, Any]]:
-        ...
-
-    def get_recent_messages(self, conversation_id: str, limit_messages: int) -> list[dict[str, Any]]:
-        ...
+logger = logging.getLogger(__name__)
 
 
 class ConversationManager:
+
     def __init__(
         self,
-        client: LLMClientProtocol,
-        repository: ConversationRepositoryProtocol,
-        system_prompt: str,
-        max_history_turns: int = 10,
-        conversation_id: Optional[str] = None,
+        repository,
+        llm,
+        hybrid_retriever,
+        ranker,
+        memory_manager=None,
     ):
-        if not isinstance(client, LLMClientProtocol):
-            raise TypeError("client must implement chat() protocol")
-        if not isinstance(repository, ConversationRepositoryProtocol):
-            raise TypeError("repository must implement ConversationRepositoryProtocol")
-        if not isinstance(system_prompt, str):
-            raise TypeError(
-                f"system_prompt must be a string, got {type(system_prompt).__name__}"
-            )
-        if not system_prompt.strip():
-            raise ValueError("system_prompt must be a non-empty string")
+        self.repository = repository
+        self.llm = llm
+        self.hybrid_retriever = hybrid_retriever
+        self.ranker = ranker
 
-        if isinstance(max_history_turns, bool) or not isinstance(max_history_turns, int):
-            raise TypeError(
-                f"max_history_turns must be an integer, got {type(max_history_turns).__name__}"
-            )
-        if max_history_turns <= 0:
-            raise ValueError(
-                f"max_history_turns must be a positive integer, got {max_history_turns}"
-            )
-
-        self._client = client
-        self._repo = repository
-        self._system_prompt = system_prompt.strip()
-        self._max_history_turns = max_history_turns
-
-        if conversation_id is None:
-            self._conv_id = self._repo.create_conversation()
-            self._history = []
+        if memory_manager is not None:
+            self.memory_manager = memory_manager
+        elif hasattr(repository, "db") and isinstance(repository.db, DatabaseManager):
+            self.memory_manager = MemoryManager(repository.db)
         else:
-            if not isinstance(conversation_id, str) or not conversation_id.strip():
-                raise ValueError("conversation_id cannot be empty or invalid")
-            conv_exists = self._repo.get_conversation(conversation_id.strip())
-            if not conv_exists:
-                raise ValueError(f"Conversation ID '{conversation_id}' does not exist in repository")
-            self._conv_id = conversation_id.strip()
-            self._history = self._load_recent_history_from_repo()
+            self.memory_manager = None
 
-    @property
-    def conversation_id(self) -> str:
-        return self._conv_id
+        self.context_builder = MemoryContextBuilder(
+            max_tokens=1200,
+            max_memories=10,
+        )
 
-    @property
-    def system_prompt(self) -> str:
-        return self._system_prompt
+    def process_message(
+        self,
+        conversation_id: str,
+        user_message: str,
+    ):
+        if not isinstance(user_message, str) or not user_message.strip():
+            raise ValueError("User message must be a non-empty string")
 
-    @property
-    def max_history_turns(self) -> int:
-        return self._max_history_turns
+        user_message = user_message.strip()
 
-    def _load_recent_history_from_repo(self) -> list[dict[str, str]]:
-        max_messages = self._max_history_turns * 2
-        db_msgs = self._repo.get_recent_messages(self._conv_id, max_messages)
-        return [{"role": m["role"], "content": m["content"]} for m in db_msgs if m["role"] != "system"]
+        # 1. Extract and store any new personal facts/memories from the user message.
+        if self.memory_manager:
+            try:
+                extracted_facts = extract_memories_from_text(user_message)
+                for category, content, importance in extracted_facts:
+                    mid = self.memory_manager.create_memory(
+                        category=category,
+                        content=content,
+                        importance=importance,
+                        source_type="extracted",
+                        conversation_id=conversation_id,
+                    )
+                    semantic_retriever = getattr(
+                        self.hybrid_retriever, "semantic_retriever", None
+                    )
+                    if semantic_retriever and hasattr(
+                        semantic_retriever, "index_memory"
+                    ):
+                        semantic_retriever.index_memory(mid)
+            except Exception:
+                logger.exception("Memory extraction failed")
 
-    def send_message(self, user_message: str) -> LLMResponse:
-        if not isinstance(user_message, str):
-            raise TypeError(
-                f"user_message must be a string, got {type(user_message).__name__}"
+        # 2. Retrieve and rank relevant long-term memories.
+        memory_context = None
+
+        try:
+            if hasattr(self.hybrid_retriever, "retrieve"):
+                retrieved = self.hybrid_retriever.retrieve(user_message)
+            elif hasattr(self.hybrid_retriever, "search"):
+                retrieved = self.hybrid_retriever.search(user_message)
+            else:
+                retrieved = []
+
+            ranked = self.ranker.rank(
+                retrieved,
+                limit=10,
             )
-        stripped_message = user_message.strip()
-        if not stripped_message:
-            raise ValueError("user_message must be a non-empty string")
 
-        max_messages = self._max_history_turns * 2
-        effective_history = self._history[-max_messages:] if len(self._history) > max_messages else list(self._history)
+            memory_context = self.context_builder.build(ranked)
 
-        # Prepare messages for LLM request
-        messages: list[dict[str, str]] = [
-            {"role": "system", "content": self._system_prompt}
+        except Exception:
+            # Continue the conversation even if memory retrieval fails.
+            logger.exception("Memory retrieval failed")
+
+        # 2. Load recent conversation history.
+        recent_messages = self.repository.get_recent_messages(
+            conversation_id,
+            limit_messages=10,
+        )
+
+        # 3. Construct the LLM context.
+        messages = [
+            ChatMessage(
+                role="system",
+                content="You are NOVA, a helpful personal AI assistant.",
+            )
         ]
-        messages.extend(effective_history)
-        messages.append({"role": "user", "content": stripped_message})
 
-        # 1. Call LLM client - if this fails, exception propagates and in-memory/DB state remains untouched
-        response = self._client.chat(messages=messages)
+        # 4. Inject relevant long-term memories.
+        if memory_context and memory_context.content:
+            messages.append(
+                ChatMessage(
+                    role="system",
+                    content=memory_context.content,
+                )
+            )
 
-        # 2. Database atomic exchange save - if this fails, exception propagates and in-memory history remains untouched
-        self._repo.save_exchange(self._conv_id, stripped_message, response.text)
+        # 5. Add recent conversation history.
+        for item in recent_messages:
+            if item["role"] in ("user", "assistant"):
+                messages.append(
+                    ChatMessage(
+                        role=item["role"],
+                        content=item["content"],
+                    )
+                )
 
-        # 3. Successful commit: update in-memory history and enforce window trimming
-        self._history.append({"role": "user", "content": stripped_message})
-        self._history.append({"role": "assistant", "content": response.text})
+        # 6. Add the current user message.
+        messages.append(
+            ChatMessage(
+                role="user",
+                content=user_message,
+            )
+        )
 
-        if len(self._history) > max_messages:
-            self._history = self._history[-max_messages:]
+        # 7. Generate the response.
+        response = self.llm.chat(messages=messages)
+
+        # 8. Persist the exchange after successful generation.
+        self.repository.save_exchange(
+            conversation_id=conversation_id,
+            user_content=user_message,
+            assistant_content=response.text,
+        )
 
         return response
-
-    def get_history(self) -> list[dict[str, str]]:
-        return [dict(msg) for msg in self._history]
-
-    def get_context(self) -> list[dict[str, str]]:
-        max_messages = self._max_history_turns * 2
-        effective_history = self._history[-max_messages:] if len(self._history) > max_messages else list(self._history)
-        
-        context: list[dict[str, str]] = [
-            {"role": "system", "content": self._system_prompt}
-        ]
-        context.extend([dict(msg) for msg in effective_history])
-        return context
-
-    def reset(self) -> None:
-        """Starts a new active conversation. Note: This does not delete the previous conversation from the repository."""
-        self._history.clear()
-        self._conv_id = self._repo.create_conversation()
