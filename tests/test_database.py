@@ -12,7 +12,7 @@ def test_database_initializes_schema_and_wal(tmp_path):
     assert db.db_path == db_path
 
     with db.session() as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
         assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
 
         tables = {
@@ -74,7 +74,8 @@ def test_migration_1_to_2_removes_invalid_and_duplicate_sources(tmp_path):
 
         conn.execute("""
             CREATE TABLE user_memories (
-                memory_id TEXT PRIMARY KEY
+                memory_id TEXT PRIMARY KEY,
+                memory_content TEXT
             )
         """)
 
@@ -123,8 +124,8 @@ def test_migration_1_to_2_removes_invalid_and_duplicate_sources(tmp_path):
         )
 
         conn.execute(
-            "INSERT INTO user_memories VALUES (?)",
-            ("memory-1",),
+            "INSERT INTO user_memories (memory_id, memory_content) VALUES (?, ?)",
+            ("memory-1", "user content"),
         )
 
         # Invalid: neither source ID is present.
@@ -209,7 +210,7 @@ def test_migration_1_to_2_removes_invalid_and_duplicate_sources(tmp_path):
 
         assert conn.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 2
+        ).fetchone()[0] == 3
 
 
 def test_migration_triggers_reject_invalid_source_records(db_manager):
