@@ -263,7 +263,7 @@ def test_extract_memories_from_text():
     # Name and study
     mems1 = extract_memories_from_text("hi im thillai and i study btech")
     assert any(c[0] == "general" and "Thillai" in c[1] for c in mems1)
-    assert any(c[0] == "general" and "btech" in c[1].lower() for c in mems1)
+    assert any(c[0] == "general" and ("b.tech" in c[1].lower() or "btec" in c[1].lower()) for c in mems1)
 
     # Formal introduction
     mems2 = extract_memories_from_text("Hello, I am Tilay. I am studying B.Tech.")

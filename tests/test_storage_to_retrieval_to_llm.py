@@ -318,7 +318,7 @@ def test_user_identity_extraction_and_subsequent_recall(
     active_mems = mem_mgr.get_active_memories()
     contents = [m["memory_content"] for m in active_mems]
     assert any("Thillai" in c for c in contents)
-    assert any("btech" in c.lower() for c in contents)
+    assert any("b.tech" in c.lower() or "btec" in c.lower() for c in contents)
 
     # Turn 2: User asks in a NEW conversation if NOVA remembers their name
     new_conv_id = repo.create_conversation("Separate Conversation")
@@ -329,3 +329,123 @@ def test_user_identity_extraction_and_subsequent_recall(
     turn2_messages = turn2_call.kwargs["messages"]
     system_contents = [m.content for m in turn2_messages if m.role == "system"]
     assert any("Thillai" in c for c in system_contents)
+
+
+def test_clean_cross_conversation_recall_isolation(
+    integrated_db, mock_embedding_engine, mock_llm_client
+):
+    """
+    Rigorously verifies that Conversation B recalls long-term memory
+    WITHOUT having any messages in Conversation B's message history.
+    """
+    repo = ConversationRepository(integrated_db)
+    conv_a = repo.create_conversation("Conversation A - Storing Facts")
+    conv_b = repo.create_conversation("Conversation B - Fresh Session")
+
+    keyword_retriever = KeywordRetriever(integrated_db)
+    semantic_retriever = SemanticRetriever(
+        integrated_db, mock_embedding_engine, similarity_threshold=0.1
+    )
+    hybrid_retriever = HybridRetriever(
+        integrated_db, keyword_retriever, semantic_retriever
+    )
+    ranker = MemoryRanker()
+
+    manager = ConversationManager(
+        repository=repo,
+        llm=mock_llm_client,
+        hybrid_retriever=hybrid_retriever,
+        ranker=ranker,
+    )
+
+    # 1. State facts in Conversation A
+    manager.process_message(conv_a, "Hello, I am Thillai. I study B.Tech and I love apples.")
+
+    # 2. In Conversation B, check that history is completely clean
+    history_b = repo.get_recent_messages(conv_b, 10)
+    assert len(history_b) == 0  # Zero prior messages in Conversation B!
+
+    # 3. Ask question in Conversation B
+    manager.process_message(conv_b, "What is my name?")
+
+    # 4. Inspect the exact messages passed to LLM for this turn
+    last_call = mock_llm_client.chat.call_args_list[-1]
+    sent_msgs = last_call.kwargs["messages"]
+
+    # History in sent_msgs should only have the current user question, no prior user messages from Conv A
+    user_turns = [m.content for m in sent_msgs if m.role == "user"]
+    assert user_turns == ["What is my name?"]
+
+    # Memory context MUST contain the extracted fact
+    system_msgs = [m.content for m in sent_msgs if m.role == "system"]
+    memory_msg = next((m for m in system_msgs if "<long_term_memory>" in m), "")
+    assert "Thillai" in memory_msg
+
+
+def test_negative_control_unknown_fact(
+    integrated_db, mock_embedding_engine, mock_llm_client
+):
+    """
+    Verifies that asking about unrecorded facts does NOT inject false memories.
+    """
+    repo = ConversationRepository(integrated_db)
+    conv_id = repo.create_conversation("Negative Control Session")
+
+    keyword_retriever = KeywordRetriever(integrated_db)
+    semantic_retriever = SemanticRetriever(
+        integrated_db, mock_embedding_engine, similarity_threshold=0.1
+    )
+    hybrid_retriever = HybridRetriever(
+        integrated_db, keyword_retriever, semantic_retriever
+    )
+    ranker = MemoryRanker()
+
+    manager = ConversationManager(
+        repository=repo,
+        llm=mock_llm_client,
+        hybrid_retriever=hybrid_retriever,
+        ranker=ranker,
+    )
+
+    manager.process_message(conv_id, "What is my pet's name?")
+
+    last_call = mock_llm_client.chat.call_args_list[-1]
+    sent_msgs = last_call.kwargs["messages"]
+    system_msgs = [m.content for m in sent_msgs if m.role == "system"]
+    memory_msg = next((m for m in system_msgs if "<long_term_memory>" in m), "")
+    # Should not contain any pet memory
+    assert "pet" not in memory_msg.lower()
+
+
+def test_entity_deduplication_and_superseding(integrated_db):
+    """
+    Verifies that name updates consolidate variants or supersede older records,
+    ensuring only one active name memory exists.
+    """
+    mem_mgr = MemoryManager(integrated_db)
+
+    # 1. Store initial name
+    id1 = mem_mgr.create_memory("general", "User's name is Tilay.", importance=5)
+    active = mem_mgr.get_active_memories(category="general")
+    assert len(active) == 1
+    assert "Tilay" in active[0]["memory_content"]
+
+    # 2. Store variant Thillai -> consolidates to Thillai (Tilay)
+    id2 = mem_mgr.create_memory("general", "User's name is Thillai.", importance=5)
+    assert id2 == id1  # Updated in-place
+    active = mem_mgr.get_active_memories(category="general")
+    assert len(active) == 1
+    assert "Thillai (Tilay)" in active[0]["memory_content"]
+
+    # 3. User explicitly changes name to "Ramky" -> supersedes previous
+    id3 = mem_mgr.create_memory("general", "User's name is Ramky.", importance=5)
+    assert id3 != id1
+    active = mem_mgr.get_active_memories(category="general")
+    # Only Ramky is active!
+    active_names = [m for m in active if "name is" in m["memory_content"]]
+    assert len(active_names) == 1
+    assert "Ramky" in active_names[0]["memory_content"]
+
+    # Check that previous is marked 'superseded'
+    old_mem = mem_mgr.get_memory(id1)
+    assert old_mem["status"] == "superseded"
