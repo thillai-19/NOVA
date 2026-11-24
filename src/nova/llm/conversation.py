@@ -99,10 +99,16 @@ class ConversationManager:
         )
 
         # 3. Construct the LLM context.
+        system_instruction = (
+            "You are NOVA, a helpful personal AI assistant.\n"
+            "Grounding guidelines:\n"
+            "1. Use the provided long-term memories and conversation history to answer personal questions about the user.\n"
+            "2. If asked about personal facts, preferences, or details about the user that are NOT present in the conversation history or long-term memories, state politely that you do not have that information recorded rather than guessing or fabricating."
+        )
         messages = [
             ChatMessage(
                 role="system",
-                content="You are NOVA, a helpful personal AI assistant.",
+                content=system_instruction,
             )
         ]
 

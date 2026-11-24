@@ -24,6 +24,24 @@ class KeywordRetriever:
 
         return query
 
+    # Common English stop words that cause false-positive matches across natural queries
+    STOP_WORDS = frozenset({
+        "what", "is", "are", "was", "were", "be", "been", "being",
+        "do", "does", "did", "have", "has", "had", "having",
+        "a", "an", "the", "and", "or", "but", "if", "because",
+        "as", "until", "while", "of", "at", "by", "for", "with",
+        "about", "against", "between", "into", "through", "during",
+        "before", "after", "above", "below", "to", "from", "up",
+        "down", "in", "out", "on", "off", "over", "under", "again",
+        "then", "once", "here", "there", "when", "where", "why",
+        "how", "all", "any", "both", "each", "few", "more", "most",
+        "other", "some", "such", "no", "nor", "not", "only", "own",
+        "same", "so", "than", "too", "very", "s", "t", "can",
+        "will", "just", "don", "should", "now", "my", "your",
+        "his", "her", "its", "our", "their", "me", "him", "them",
+        "i", "you", "he", "she", "it", "we", "they", "tell", "remember",
+    })
+
     @staticmethod
     def _build_fts_query(query: str) -> str:
         # Extract searchable terms and avoid raw FTS syntax.
@@ -32,8 +50,14 @@ class KeywordRetriever:
         if not terms:
             return ""
 
+        # Filter out low-information stop words to prevent spurious FTS hits
+        filtered_terms = [
+            term for term in terms if term.lower() not in KeywordRetriever.STOP_WORDS
+        ]
+        active_terms = filtered_terms if filtered_terms else terms
+
         # OR allows partial matching of natural-language queries.
-        return " OR ".join(f'"{term}"' for term in terms)
+        return " OR ".join(f'"{term}"' for term in active_terms)
 
     @staticmethod
     def _validate_limit(limit: int) -> None:

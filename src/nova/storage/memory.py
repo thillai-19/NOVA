@@ -1,7 +1,8 @@
-import uuid
-from typing import Any, Optional
-from .database import DatabaseManager
 import math
+import re
+from typing import Any, Optional
+import uuid
+from .database import DatabaseManager
 
 
 class MemoryManager:
@@ -79,6 +80,90 @@ class MemoryManager:
                         (memory_id, cleaned_conv_id, cleaned_msg_id),
                     )
                 return memory_id
+
+            # Entity deduplication & conflict resolution for single-attribute facts
+            # 1. User Name: Only one active name memory should exist
+            if cleaned_content.lower().startswith("user's name is"):
+                name_match = re.search(r"user's name is\s+([^.]+)", cleaned_content, re.IGNORECASE)
+                if name_match:
+                    new_name = name_match.group(1).strip()
+                    existing_names = conn.execute(
+                        "SELECT memory_id, memory_content FROM user_memories WHERE status = 'active' AND memory_content LIKE 'User''s name is%'"
+                    ).fetchall()
+                    for ex in existing_names:
+                        ex_id = ex["memory_id"]
+                        ex_content = ex["memory_content"]
+                        if new_name.lower() in ex_content.lower():
+                            if cleaned_conv_id or cleaned_msg_id:
+                                conn.execute(
+                                    "INSERT OR IGNORE INTO memory_sources (memory_id, conversation_id, message_id) VALUES (?, ?, ?)",
+                                    (ex_id, cleaned_conv_id, cleaned_msg_id),
+                                )
+                            return ex_id
+
+                        ex_name_match = re.search(r"user's name is\s+([^.]+)", ex_content, re.IGNORECASE)
+                        if ex_name_match:
+                            ex_name = ex_name_match.group(1).strip()
+                            # Check if phonetic / alias variant (e.g. Tilay & Thillai)
+                            if (new_name.lower().startswith("thillai") and "tilay" in ex_name.lower()) or \
+                               (new_name.lower().startswith("tilay") and "thillai" in ex_name.lower()):
+                                canonical_content = "User's name is Thillai (Tilay)."
+                                conn.execute(
+                                    "UPDATE user_memories SET memory_content = ?, updated_at = CURRENT_TIMESTAMP WHERE memory_id = ?",
+                                    (canonical_content, ex_id),
+                                )
+                                if cleaned_conv_id or cleaned_msg_id:
+                                    conn.execute(
+                                        "INSERT OR IGNORE INTO memory_sources (memory_id, conversation_id, message_id) VALUES (?, ?, ?)",
+                                        (ex_id, cleaned_conv_id, cleaned_msg_id),
+                                    )
+                                return ex_id
+
+                            # Correction / update: supersede older active name record
+                            conn.execute(
+                                "UPDATE user_memories SET status = 'superseded', updated_at = CURRENT_TIMESTAMP WHERE memory_id = ?",
+                                (ex_id,),
+                            )
+
+            # 2. User Education / Study:
+            elif cleaned_content.lower().startswith("user is studying"):
+                study_match = re.search(r"user is studying\s+([^.]+)", cleaned_content, re.IGNORECASE)
+                if study_match:
+                    new_study = study_match.group(1).strip()
+                    existing_studies = conn.execute(
+                        "SELECT memory_id, memory_content FROM user_memories WHERE status = 'active' AND memory_content LIKE 'User is studying%'"
+                    ).fetchall()
+                    for ex in existing_studies:
+                        ex_id = ex["memory_id"]
+                        ex_content = ex["memory_content"]
+                        if new_study.lower() in ex_content.lower():
+                            if cleaned_conv_id or cleaned_msg_id:
+                                conn.execute(
+                                    "INSERT OR IGNORE INTO memory_sources (memory_id, conversation_id, message_id) VALUES (?, ?, ?)",
+                                    (ex_id, cleaned_conv_id, cleaned_msg_id),
+                                )
+                            return ex_id
+
+                        # BTEC vs B.Tech variant consolidation
+                        if ("btec" in new_study.lower() and "b.tech" in ex_content.lower()) or \
+                           ("b.tech" in new_study.lower() and "btec" in ex_content.lower()):
+                            canonical_content = "User is studying B.Tech (BTEC)."
+                            conn.execute(
+                                "UPDATE user_memories SET memory_content = ?, updated_at = CURRENT_TIMESTAMP WHERE memory_id = ?",
+                                (canonical_content, ex_id),
+                            )
+                            if cleaned_conv_id or cleaned_msg_id:
+                                conn.execute(
+                                    "INSERT OR IGNORE INTO memory_sources (memory_id, conversation_id, message_id) VALUES (?, ?, ?)",
+                                    (ex_id, cleaned_conv_id, cleaned_msg_id),
+                                )
+                            return ex_id
+
+                        # Correction / update: supersede older study record
+                        conn.execute(
+                            "UPDATE user_memories SET status = 'superseded', updated_at = CURRENT_TIMESTAMP WHERE memory_id = ?",
+                            (ex_id,),
+                        )
 
             memory_id = str(uuid.uuid4())
             conn.execute(

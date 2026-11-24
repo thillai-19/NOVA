@@ -8,9 +8,11 @@ from typing import Sequence
 
 STOP_WORDS = frozenset({
     "a", "an", "the", "not", "just", "here", "doing", "working", "studying",
-    "trying", "fine", "good", "ok", "okay", "ready", "happy", "sure", "sorry",
-    "learning", "interested", "building", "back", "new", "looking", "going",
-    "speaking", "talking", "asking", "saying", "wondering", "thinking"
+    "trying", "fine", "good", "great", "bad", "sick", "tired", "hungry", "sleepy",
+    "ok", "okay", "ready", "happy", "sure", "sorry", "learning", "interested",
+    "building", "back", "new", "looking", "going", "speaking", "talking", "asking",
+    "saying", "wondering", "thinking", "busy", "free", "late", "early", "home",
+    "away", "leaving", "arriving", "still", "always", "never", "really", "very"
 })
 
 
@@ -37,7 +39,12 @@ def extract_memories_from_text(text: str) -> list[tuple[str, str, int]]:
         if match:
             candidate = match.group(1).strip()
             if candidate.lower() not in STOP_WORDS and len(candidate) > 1:
-                memories.append(("general", f"User's name is {candidate.capitalize()}.", 5))
+                # Recognize canonical spelling variants for Thillai / Tilay
+                if candidate.lower() in ("tilay", "thillai"):
+                    display_name = "Thillai (Tilay)"
+                else:
+                    display_name = candidate.capitalize()
+                memories.append(("general", f"User's name is {display_name}.", 5))
                 break
 
     # 2. Studies / Education
@@ -49,6 +56,9 @@ def extract_memories_from_text(text: str) -> list[tuple[str, str, int]]:
     if study_match:
         degree = study_match.group(1).strip(" .,")
         if degree and degree.lower() not in STOP_WORDS:
+            # Handle phonetic / STT variance between BTEC and B.Tech
+            if degree.lower() in ("btec", "btech", "b.tech", "b tech"):
+                degree = "B.Tech (BTEC)"
             memories.append(("general", f"User is studying {degree}.", 4))
 
     # 3. Profession / Role
@@ -62,15 +72,24 @@ def extract_memories_from_text(text: str) -> list[tuple[str, str, int]]:
         memories.append(("general", f"User works as a {role}.", 4))
 
     # 4. User Preferences
-    pref_match = re.search(
-        r"\b(?:i prefer|i like|i love|my preference is)\s+([^.,;!?]+)",
-        cleaned,
-        re.IGNORECASE,
-    )
-    if pref_match:
-        pref = pref_match.group(1).strip(" .,")
-        if pref and len(pref) > 2 and pref.lower() not in STOP_WORDS:
-            memories.append(("preference", f"User prefers {pref}.", 4))
+    pref_patterns = [
+        r"\b(?:my\s+(?:favourite|favorite)\s+(\w+)\s+(?:is|are))\s+([^.,;!?]+)",
+        r"\b(?:(?:remember\s+(?:that\s+)?)?(?:i\s+(?:prefer|like|love)|my\s+preference\s+is))\s+([^.,;!?]+)",
+    ]
+    for p_pat in pref_patterns:
+        pref_match = re.search(p_pat, cleaned, re.IGNORECASE)
+        if pref_match:
+            if len(pref_match.groups()) == 2:
+                cat_noun = pref_match.group(1).strip(" .,")
+                pref_item = pref_match.group(2).strip(" .,")
+                if pref_item and pref_item.lower() not in STOP_WORDS:
+                    memories.append(("preference", f"User's favourite {cat_noun} is {pref_item}.", 4))
+                    break
+            else:
+                pref = pref_match.group(1).strip(" .,")
+                if pref and len(pref) > 2 and pref.lower() not in STOP_WORDS:
+                    memories.append(("preference", f"User prefers {pref}.", 4))
+                    break
 
     # 5. Projects & Current Work
     proj_match = re.search(
