@@ -4,7 +4,14 @@ import logging
 from nova.storage.database import DatabaseManager
 from nova.storage.memory import MemoryManager
 from nova.retrieval.context_builder import MemoryContextBuilder
-from nova.retrieval.extractor import extract_memories_from_text
+from nova.retrieval.extractor import (
+    extract_memories_from_text,
+    has_explicit_memory_request,
+    is_broad_personal_memory_query,
+    classify_query_intent,
+    INTENT_BROAD_PERSONAL_RECALL,
+    INTENT_CATEGORY_RECALL,
+)
 from nova.llm.models import ChatMessage
 
 
@@ -49,17 +56,35 @@ class ConversationManager:
         user_message = user_message.strip()
 
         # 1. Extract and store any new personal facts/memories from the user message.
+        memory_operation_results = []
+        memory_error = None
+        has_explicit = has_explicit_memory_request(user_message)
+
         if self.memory_manager:
             try:
                 extracted_facts = extract_memories_from_text(user_message)
                 for category, content, importance in extracted_facts:
-                    mid = self.memory_manager.create_memory(
-                        category=category,
-                        content=content,
-                        importance=importance,
-                        source_type="extracted",
-                        conversation_id=conversation_id,
+                    create_method = getattr(
+                        self.memory_manager, "create_memory_with_status", None
                     )
+                    if callable(create_method):
+                        mid, status = create_method(
+                            category=category,
+                            content=content,
+                            importance=importance,
+                            source_type="extracted",
+                            conversation_id=conversation_id,
+                        )
+                    else:
+                        mid = self.memory_manager.create_memory(
+                            category=category,
+                            content=content,
+                            importance=importance,
+                            source_type="extracted",
+                            conversation_id=conversation_id,
+                        )
+                        status = "created"
+
                     semantic_retriever = getattr(
                         self.hybrid_retriever, "semantic_retriever", None
                     )
@@ -67,14 +92,37 @@ class ConversationManager:
                         semantic_retriever, "index_memory"
                     ):
                         semantic_retriever.index_memory(mid)
-            except Exception:
-                logger.exception("Memory extraction failed")
+
+                    memory_operation_results.append({
+                        "memory_id": mid,
+                        "status": status,
+                        "category": category,
+                        "content": content,
+                    })
+            except Exception as e:
+                logger.exception("Memory extraction or persistence failed")
+                memory_error = str(e)
 
         # 2. Retrieve and rank relevant long-term memories.
         memory_context = None
 
         try:
-            if hasattr(self.hybrid_retriever, "retrieve"):
+            # Classify the query intent so we choose the right retrieval path.
+            intent, intent_category, intent_reason = classify_query_intent(user_message)
+            logger.debug("Query intent: %s (category=%s, reason=%s)", intent, intent_category, intent_reason)
+
+            if (
+                intent == INTENT_BROAD_PERSONAL_RECALL
+                and hasattr(self.hybrid_retriever, "retrieve_all_active")
+            ):
+                retrieved = self.hybrid_retriever.retrieve_all_active(limit=20)
+            elif (
+                intent == INTENT_CATEGORY_RECALL
+                and intent_category
+                and hasattr(self.hybrid_retriever, "retrieve_by_category")
+            ):
+                retrieved = self.hybrid_retriever.retrieve_by_category(intent_category, limit=10)
+            elif hasattr(self.hybrid_retriever, "retrieve"):
                 retrieved = self.hybrid_retriever.retrieve(user_message)
             elif hasattr(self.hybrid_retriever, "search"):
                 retrieved = self.hybrid_retriever.search(user_message)
@@ -92,18 +140,21 @@ class ConversationManager:
             # Continue the conversation even if memory retrieval fails.
             logger.exception("Memory retrieval failed")
 
-        # 2. Load recent conversation history.
+        # 3. Load recent conversation history.
         recent_messages = self.repository.get_recent_messages(
             conversation_id,
             limit_messages=10,
         )
 
-        # 3. Construct the LLM context.
+        # 4. Construct the LLM context.
         system_instruction = (
             "You are NOVA, a helpful personal AI assistant.\n"
-            "Grounding guidelines:\n"
-            "1. Use the provided long-term memories and conversation history to answer personal questions about the user.\n"
-            "2. If asked about personal facts, preferences, or details about the user that are NOT present in the conversation history or long-term memories, state politely that you do not have that information recorded rather than guessing or fabricating."
+            "Grounding & Operational Guidelines:\n"
+            "1. Personal Memory & History: Use the provided long-term memories and recent conversation history to answer personal questions about the user.\n"
+            "2. Unrecorded Information: If asked about personal facts, preferences, reminders, or details about the user that are NOT present in the conversation history or long-term memories, state politely that you do not have that information recorded rather than guessing or fabricating.\n"
+            "3. Reminders & Tasks: You can record, remember, and recall tasks or reminders for the user. However, you do NOT have external messaging (SMS, WhatsApp, email) or automated scheduling capabilities. You cannot send texts, make calls, or contact third parties. When a reminder is stored or recalled, confirm that you have saved the reminder to remind the USER to take the action when you next speak, rather than claiming you will contact or message someone yourself.\n"
+            "4. Memory Persistence Confirmation: Under NO circumstances should you state or imply that you have saved, stored, or remembered information unless explicitly confirmed in the system prompt. If the operation failed or no memory was extracted, be transparent and follow the system directive.\n"
+            "5. Technical & Factual Accuracy: Keep technical advice accurate and grounded in standard technologies. Distinguish known project facts from assumptions, avoid unsupported superlatives or unverified statistics, and if a spoken input appears ambiguous or mis-transcribed, politely ask for clarification."
         )
         messages = [
             ChatMessage(
@@ -112,7 +163,44 @@ class ConversationManager:
             )
         ]
 
-        # 4. Inject relevant long-term memories.
+        # 5. Inject memory operation status if an explicit memory action or failure occurred
+        if memory_error:
+            messages.append(
+                ChatMessage(
+                    role="system",
+                    content=(
+                        "SYSTEM MEMORY OPERATION STATUS: FAILED\n"
+                        f"A storage error occurred while attempting to persist the user's memory: {memory_error}.\n"
+                        "You must honestly inform the user that you encountered a storage error and could NOT save the information. Do not claim it was saved."
+                    ),
+                )
+            )
+        elif has_explicit:
+            if memory_operation_results:
+                saved_details = "; ".join(f"[{m['category']}] {m['content']}" for m in memory_operation_results)
+                messages.append(
+                    ChatMessage(
+                        role="system",
+                        content=(
+                            "SYSTEM MEMORY OPERATION STATUS: CONFIRMED PERSISTED\n"
+                            f"The following memory has been verified and persisted in the database: {saved_details}.\n"
+                            "You may confirm to the user that this specific information has been saved."
+                        ),
+                    )
+                )
+            else:
+                messages.append(
+                    ChatMessage(
+                        role="system",
+                        content=(
+                            "SYSTEM MEMORY OPERATION STATUS: NO_MEMORY_EXTRACTED\n"
+                            "The user requested to remember or save information, but no specific task, preference, or fact could be extracted.\n"
+                            "You must NOT claim that anything was saved. Politely ask the user to clarify exactly what specific detail they would like you to remember."
+                        ),
+                    )
+                )
+
+        # 6. Inject relevant long-term memories.
         if memory_context and memory_context.content:
             messages.append(
                 ChatMessage(
@@ -121,7 +209,7 @@ class ConversationManager:
                 )
             )
 
-        # 5. Add recent conversation history.
+        # 7. Add recent conversation history.
         for item in recent_messages:
             if item["role"] in ("user", "assistant"):
                 messages.append(
@@ -131,7 +219,7 @@ class ConversationManager:
                     )
                 )
 
-        # 6. Add the current user message.
+        # 8. Add the current user message.
         messages.append(
             ChatMessage(
                 role="user",

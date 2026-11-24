@@ -43,6 +43,7 @@ class Settings:
     embedding_model:str = os.getenv("NOVA_EMBEDDING_MODEL","nomic-embed-text")
     embedding_dimensions: int = _get_int_env( "NOVA_EMBEDDING_DIMENSIONS", 768)
     embedding_timeout:float = _get_float_env("NOVA_EMBEDDING_TIMEOUT",30.0)
+    memory_similarity_threshold: float = _get_float_env("NOVA_MEMORY_SIMILARITY_THRESHOLD", 0.48)
 
 
 settings = Settings()

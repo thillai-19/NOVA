@@ -15,7 +15,15 @@ class MemoryManager:
             raise TypeError("db_manager must be a valid DatabaseManager instance")
         self.db = db_manager
 
-    def create_memory(
+    @staticmethod
+    def _text_similarity(t1: str, t2: str) -> float:
+        w1 = {w.rstrip("s") for w in re.findall(r"[a-z0-9]+", t1.lower())}
+        w2 = {w.rstrip("s") for w in re.findall(r"[a-z0-9]+", t2.lower())}
+        if not w1 or not w2:
+            return 0.0
+        return len(w1 & w2) / len(w1 | w2)
+
+    def create_memory_with_status(
         self,
         category: str,
         content: str,
@@ -24,7 +32,7 @@ class MemoryManager:
         source_type: str = "extracted",
         conversation_id: Optional[str] = None,
         message_id: Optional[str] = None,
-    ) -> str:
+    ) -> tuple[str, str]:
         if not isinstance(category, str) or category.strip().lower() not in self.VALID_CATEGORIES:
             raise ValueError(f"Invalid memory category: {category}")
         if not isinstance(content, str) or not content.strip():
@@ -79,7 +87,7 @@ class MemoryManager:
                         """,
                         (memory_id, cleaned_conv_id, cleaned_msg_id),
                     )
-                return memory_id
+                return memory_id, "already_present"
 
             # Entity deduplication & conflict resolution for single-attribute facts
             # 1. User Name: Only one active name memory should exist
@@ -99,7 +107,7 @@ class MemoryManager:
                                     "INSERT OR IGNORE INTO memory_sources (memory_id, conversation_id, message_id) VALUES (?, ?, ?)",
                                     (ex_id, cleaned_conv_id, cleaned_msg_id),
                                 )
-                            return ex_id
+                            return ex_id, "updated"
 
                         ex_name_match = re.search(r"user's name is\s+([^.]+)", ex_content, re.IGNORECASE)
                         if ex_name_match:
@@ -117,7 +125,7 @@ class MemoryManager:
                                         "INSERT OR IGNORE INTO memory_sources (memory_id, conversation_id, message_id) VALUES (?, ?, ?)",
                                         (ex_id, cleaned_conv_id, cleaned_msg_id),
                                     )
-                                return ex_id
+                                return ex_id, "updated"
 
                             # Correction / update: supersede older active name record
                             conn.execute(
@@ -142,7 +150,7 @@ class MemoryManager:
                                     "INSERT OR IGNORE INTO memory_sources (memory_id, conversation_id, message_id) VALUES (?, ?, ?)",
                                     (ex_id, cleaned_conv_id, cleaned_msg_id),
                                 )
-                            return ex_id
+                            return ex_id, "updated"
 
                         # BTEC vs B.Tech variant consolidation
                         if ("btec" in new_study.lower() and "b.tech" in ex_content.lower()) or \
@@ -157,13 +165,59 @@ class MemoryManager:
                                     "INSERT OR IGNORE INTO memory_sources (memory_id, conversation_id, message_id) VALUES (?, ?, ?)",
                                     (ex_id, cleaned_conv_id, cleaned_msg_id),
                                 )
-                            return ex_id
+                            return ex_id, "updated"
 
                         # Correction / update: supersede older study record
                         conn.execute(
                             "UPDATE user_memories SET status = 'superseded', updated_at = CURRENT_TIMESTAMP WHERE memory_id = ?",
                             (ex_id,),
                         )
+
+            # 3. User Reminders / Goals: Avoid duplicate active reminders for the same task
+            elif cleaned_content.lower().startswith("user reminder:"):
+                existing_reminders = conn.execute(
+                    "SELECT memory_id, memory_content FROM user_memories WHERE status = 'active' AND category = 'goal' AND memory_content LIKE 'User reminder:%'"
+                ).fetchall()
+                new_body = cleaned_content[len("User reminder:"):].strip(" .,\t\n").lower()
+                for ex in existing_reminders:
+                    ex_id = ex["memory_id"]
+                    ex_body = ex["memory_content"][len("User reminder:"):].strip(" .,\t\n").lower()
+                    if new_body == ex_body or (len(new_body) > 10 and (new_body in ex_body or ex_body in new_body)) or self._text_similarity(new_body, ex_body) >= 0.65:
+                        # If the new content is more detailed or includes timing, update existing
+                        if len(cleaned_content) >= len(ex["memory_content"]):
+                            conn.execute(
+                                "UPDATE user_memories SET memory_content = ?, updated_at = CURRENT_TIMESTAMP WHERE memory_id = ?",
+                                (cleaned_content, ex_id),
+                            )
+                        if cleaned_conv_id or cleaned_msg_id:
+                            conn.execute(
+                                "INSERT OR IGNORE INTO memory_sources (memory_id, conversation_id, message_id) VALUES (?, ?, ?)",
+                                (ex_id, cleaned_conv_id, cleaned_msg_id),
+                            )
+                        return ex_id, "updated"
+
+            # 4. User Preferences: Prevent near-duplicate active preference records
+            elif cleaned_category == "preference" or cleaned_content.lower().startswith("user prefers"):
+                existing_prefs = conn.execute(
+                    "SELECT memory_id, memory_content FROM user_memories WHERE status = 'active' AND category = 'preference'"
+                ).fetchall()
+                for ex in existing_prefs:
+                    ex_id = ex["memory_id"]
+                    ex_content = ex["memory_content"]
+                    sim = self._text_similarity(cleaned_content, ex_content)
+                    if sim >= 0.65:
+                        # Keep the longer / more descriptive phrasing or update in place
+                        if len(cleaned_content) > len(ex_content):
+                            conn.execute(
+                                "UPDATE user_memories SET memory_content = ?, updated_at = CURRENT_TIMESTAMP WHERE memory_id = ?",
+                                (cleaned_content, ex_id),
+                            )
+                        if cleaned_conv_id or cleaned_msg_id:
+                            conn.execute(
+                                "INSERT OR IGNORE INTO memory_sources (memory_id, conversation_id, message_id) VALUES (?, ?, ?)",
+                                (ex_id, cleaned_conv_id, cleaned_msg_id),
+                            )
+                        return ex_id, "updated"
 
             memory_id = str(uuid.uuid4())
             conn.execute(
@@ -183,6 +237,27 @@ class MemoryManager:
                     (memory_id, cleaned_conv_id, cleaned_msg_id),
                 )
 
+        return memory_id, "created"
+
+    def create_memory(
+        self,
+        category: str,
+        content: str,
+        importance: int = 3,
+        confidence: float = 1.0,
+        source_type: str = "extracted",
+        conversation_id: Optional[str] = None,
+        message_id: Optional[str] = None,
+    ) -> str:
+        memory_id, _ = self.create_memory_with_status(
+            category=category,
+            content=content,
+            importance=importance,
+            confidence=confidence,
+            source_type=source_type,
+            conversation_id=conversation_id,
+            message_id=message_id,
+        )
         return memory_id
 
     def get_memory(self, memory_id: str) -> Optional[dict[str, Any]]:

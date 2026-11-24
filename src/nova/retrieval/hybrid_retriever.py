@@ -148,6 +148,67 @@ class HybridRetriever:
 
         return ranked_results[:limit]
 
+    def retrieve_all_active(self, limit: int = 20) -> list[RetrievalResult]:
+        """Return ALL active memories sorted by importance — used for broad personal-memory queries.
+
+        This bypasses semantic similarity thresholds entirely so that queries like
+        "Tell me everything you know about me" return a complete picture rather
+        than only memories whose embedding happens to be close to the query vector.
+        """
+        with self.db.session() as conn:
+            rows = conn.execute(
+                """SELECT memory_id, memory_content, category, importance, confidence, created_at
+                   FROM user_memories
+                   WHERE status = 'active'
+                   ORDER BY importance DESC, created_at DESC
+                   LIMIT ?""",
+                (limit,),
+            ).fetchall()
+
+        return [
+            RetrievalResult(
+                memory_id=row["memory_id"],
+                content=row["memory_content"],
+                category=row["category"],
+                importance=row["importance"],
+                confidence=row["confidence"],
+                created_at=row["created_at"],
+                score=float(row["importance"]) / 5.0,
+                retrieval_method="broad_active",
+            )
+            for row in rows
+        ]
+
+    def retrieve_by_category(self, category: str, limit: int = 10) -> list[RetrievalResult]:
+        """Return active memories filtered to a specific category.
+
+        Used for category_recall intents such as "What are my preferences?"
+        or "What technologies am I using?".
+        """
+        with self.db.session() as conn:
+            rows = conn.execute(
+                """SELECT memory_id, memory_content, category, importance, confidence, created_at
+                   FROM user_memories
+                   WHERE status = 'active' AND category = ?
+                   ORDER BY importance DESC, created_at DESC
+                   LIMIT ?""",
+                (category, limit),
+            ).fetchall()
+
+        return [
+            RetrievalResult(
+                memory_id=row["memory_id"],
+                content=row["memory_content"],
+                category=row["category"],
+                importance=row["importance"],
+                confidence=row["confidence"],
+                created_at=row["created_at"],
+                score=float(row["importance"]) / 5.0,
+                retrieval_method="category_filter",
+            )
+            for row in rows
+        ]
+
     def retrieve(
         self,
         query: str,

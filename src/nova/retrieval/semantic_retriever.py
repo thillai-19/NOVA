@@ -14,7 +14,7 @@ class SemanticRetriever:
         self,
         db_manager: DatabaseManager,
         embedding_engine: EmbeddingEngine,
-        similarity_threshold: float = 0.35,
+        similarity_threshold: float = 0.48,
     ):
         if not isinstance(db_manager, DatabaseManager):
             raise TypeError("Invalid DatabaseManager instance")
