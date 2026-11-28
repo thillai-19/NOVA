@@ -1,6 +1,7 @@
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Optional
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -44,6 +45,13 @@ class Settings:
     embedding_dimensions: int = _get_int_env( "NOVA_EMBEDDING_DIMENSIONS", 768)
     embedding_timeout:float = _get_float_env("NOVA_EMBEDDING_TIMEOUT",30.0)
     memory_similarity_threshold: float = _get_float_env("NOVA_MEMORY_SIMILARITY_THRESHOLD", 0.48)
+
+    # Text-to-Speech (TTS) Settings
+    tts_model_name: str = os.getenv("NOVA_TTS_MODEL_NAME", "Qwen/Qwen3-TTS-12Hz-1.7B-Base")
+    tts_python_path: Optional[str] = os.getenv("NOVA_TTS_PYTHON_PATH", None)
+    tts_voice_audio_path: str = os.getenv("NOVA_TTS_VOICE_AUDIO_PATH", "assets/voice_reference.wav")
+    tts_voice_transcript: Optional[str] = os.getenv("NOVA_TTS_VOICE_TRANSCRIPT", None)
+    tts_timeout: float = _get_float_env("NOVA_TTS_TIMEOUT", 120.0)
 
 
 settings = Settings()
