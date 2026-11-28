@@ -5,7 +5,7 @@ __pycache__/
 *.egg-info/
 
 # Virtual environment
-.venv/
+.venv*
 
 # Environment variables and secrets
 .env
@@ -47,3 +47,4 @@ datasets/
 data/
 .cache/
 ggml-small.en.bin
+Qwen3-TTS-MLX
