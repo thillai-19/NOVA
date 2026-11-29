@@ -47,7 +47,7 @@ class Settings:
     memory_similarity_threshold: float = _get_float_env("NOVA_MEMORY_SIMILARITY_THRESHOLD", 0.48)
 
     # Text-to-Speech (TTS) Settings
-    tts_model_name: str = os.getenv("NOVA_TTS_MODEL_NAME", "Qwen/Qwen3-TTS-12Hz-1.7B-Base")
+    tts_model_name: str = os.getenv("NOVA_TTS_MODEL_NAME", "Qwen/Qwen3-TTS-12Hz-0.6B-Base")
     tts_python_path: Optional[str] = os.getenv("NOVA_TTS_PYTHON_PATH", None)
     tts_voice_audio_path: str = os.getenv("NOVA_TTS_VOICE_AUDIO_PATH", "assets/voice_reference.wav")
     tts_voice_transcript: Optional[str] = os.getenv("NOVA_TTS_VOICE_TRANSCRIPT", None)

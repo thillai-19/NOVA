@@ -216,8 +216,8 @@ class Qwen3TTSClient(TTSEngine):
                 ref_audio=ref_audio,
                 ref_text=ref_text,
                 x_vector_only=x_vec,
-                do_sample=kwargs.get("do_sample", True),
-                max_new_tokens=kwargs.get("max_new_tokens", 512),
+                do_sample=kwargs.get("do_sample", False),
+                max_new_tokens=kwargs.get("max_new_tokens", None),
             )
             self._status = TTSStatus.READY
             return TTSResult(

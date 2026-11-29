@@ -61,16 +61,20 @@ class TTSWorkerServer:
             raise RuntimeError("Model is not initialized.")
         if not os.path.isfile(audio_path):
             raise FileNotFoundError(f"Reference audio not found: {audio_path}")
-        
-        log(f"Creating voice clone prompt for: {audio_path}...")
+
+        # 0.6B model on MLX requires x_vector_only_mode=True
+        if getattr(self.model, "model_size", "") == "0b6":
+            x_vector_only = True
+
+        log(f"Creating voice clone prompt for: {audio_path} (x_vector_only={x_vector_only})...")
         t0 = time.perf_counter()
         prompt_items = self.model.create_voice_clone_prompt(
             ref_audio=audio_path,
-            ref_text=transcript,
+            ref_text=transcript if not x_vector_only else None,
             x_vector_only_mode=x_vector_only,
         )
         proc_time = time.perf_counter() - t0
-        
+
         key = prompt_key or audio_path
         self.cached_prompts[key] = prompt_items
         log(f"Voice clone prompt cached under key: '{key}' ({proc_time:.2f}s)")
@@ -89,14 +93,23 @@ class TTSWorkerServer:
         ref_audio: Optional[str] = None,
         ref_text: Optional[str] = None,
         x_vector_only: bool = False,
-        do_sample: bool = True,
-        max_new_tokens: int = 512,
+        do_sample: bool = False,
+        max_new_tokens: Optional[int] = None,
     ) -> dict[str, Any]:
         if not self.model:
             raise RuntimeError("Model is not initialized.")
         if not text or not text.strip():
             raise ValueError("Text cannot be empty.")
-            
+
+        # 0.6B model on MLX requires x_vector_only_mode=True
+        if getattr(self.model, "model_size", "") == "0b6":
+            x_vector_only = True
+
+        # Calculate optimal token count based on text length (12Hz = 12 tokens/sec, ~2.5 words/sec -> ~5-6 tokens/word)
+        word_count = len(text.strip().split())
+        computed_tokens = max(64, min(256, int(word_count * 6) + 36))
+        tokens_to_generate = max_new_tokens if (max_new_tokens is not None and max_new_tokens < 512) else computed_tokens
+
         t0 = time.perf_counter()
         prompt = None
         voice_cloned = False
@@ -112,7 +125,7 @@ class TTSWorkerServer:
             prompt = self.cached_prompts[ref_audio]
             voice_cloned = True
 
-        log(f"Generating speech (voice_cloned={voice_cloned}): '{text[:40]}...'")
+        log(f"Generating speech (voice_cloned={voice_cloned}, tokens={tokens_to_generate}, do_sample={do_sample}): '{text[:40]}...'")
         wavs, sr = self.model.generate_voice_clone(
             text=text.strip(),
             language=language,
@@ -120,7 +133,7 @@ class TTSWorkerServer:
             ref_audio=ref_audio if prompt is None else None,
             ref_text=ref_text if prompt is None else None,
             x_vector_only_mode=x_vector_only,
-            max_new_tokens=max_new_tokens,
+            max_new_tokens=tokens_to_generate,
             do_sample=do_sample,
             non_streaming_mode=True,
         )

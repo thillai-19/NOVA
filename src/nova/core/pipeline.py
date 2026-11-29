@@ -16,7 +16,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from nova.audio.player import AudioPlayer
 from nova.audio.recorder import AudioRecorder
@@ -86,6 +86,9 @@ class VoicePipeline:
         tts: Optional[Qwen3TTSClient] = None,
         player: Optional[AudioPlayer] = None,
         audio_dir: Optional[str | Path] = None,
+        state_callback: Optional[Callable[[PipelineState], None]] = None,
+        on_user_text: Optional[Callable[[str], None]] = None,
+        on_assistant_text: Optional[Callable[[str], None]] = None,
     ):
         self.recorder = recorder or AudioRecorder(sample_rate=16000, channels=1)
         self.validator = validator or AudioValidator(
@@ -102,8 +105,26 @@ class VoicePipeline:
         self.audio_dir = Path(audio_dir) if audio_dir else Path("experiments/pipeline_audio")
         self.audio_dir.mkdir(parents=True, exist_ok=True)
 
+        self.state_callback = state_callback
+        self.on_user_text = on_user_text
+        self.on_assistant_text = on_assistant_text
+
         self._state = PipelineState.IDLE
         self._lock = threading.Lock()
+
+    def _set_state(
+        self,
+        state: PipelineState,
+        callback: Optional[Callable[[PipelineState], None]] = None,
+    ) -> None:
+        """Updates internal state and notifies callback if configured."""
+        self._state = state
+        cb = callback or self.state_callback
+        if cb:
+            try:
+                cb(state)
+            except Exception as e:
+                logger.debug(f"State callback notification error: {e}")
 
     @property
     def state(self) -> PipelineState:
@@ -212,6 +233,9 @@ class VoicePipeline:
         conversation_id: Optional[str] = None,
         record_duration: float = 7.0,
         input_audio_path: Optional[str] = None,
+        on_user_text: Optional[Callable[[str], None]] = None,
+        on_assistant_text: Optional[Callable[[str], None]] = None,
+        state_callback: Optional[Callable[[PipelineState], None]] = None,
     ) -> InteractionResult:
         """Executes a single sequential voice interaction cycle.
 
@@ -219,6 +243,9 @@ class VoicePipeline:
             conversation_id: UUID of an existing conversation. If None, creates a new one.
             record_duration: Duration in seconds to capture microphone input.
             input_audio_path: Optional pre-recorded WAV file to use instead of live microphone.
+            on_user_text: Optional callback invoked immediately when STT completes.
+            on_assistant_text: Optional callback invoked immediately when LLM completes.
+            state_callback: Optional callback invoked on state transitions.
 
         Returns:
             InteractionResult with success status, transcription, response, and timings.
@@ -253,7 +280,7 @@ class VoicePipeline:
             # -------------------------------------------------------------
             # Stage 1: Audio Capture
             # -------------------------------------------------------------
-            self._state = PipelineState.RECORDING
+            self._set_state(PipelineState.RECORDING, state_callback)
             logger.info(f"Pipeline Stage: RECORDING (duration={record_duration}s)...")
             t_rec = time.perf_counter()
 
@@ -280,7 +307,7 @@ class VoicePipeline:
             # -------------------------------------------------------------
             # Stage 2: Speech-to-Text Transcription
             # -------------------------------------------------------------
-            self._state = PipelineState.TRANSCRIBING
+            self._set_state(PipelineState.TRANSCRIBING, state_callback)
             logger.info("Pipeline Stage: TRANSCRIBING with Whisper STT...")
             t_stt = time.perf_counter()
 
@@ -293,10 +320,18 @@ class VoicePipeline:
 
             logger.info(f"Transcription successful ({timing.stt_duration:.2f}s): '{user_text}'")
 
+            # Progressive user text milestone
+            cb_user = on_user_text or self.on_user_text
+            if cb_user:
+                try:
+                    cb_user(user_text)
+                except Exception as e:
+                    logger.debug(f"on_user_text callback error: {e}")
+
             # -------------------------------------------------------------
             # Stage 3: Conversation & Memory Processing (LLM)
             # -------------------------------------------------------------
-            self._state = PipelineState.THINKING
+            self._set_state(PipelineState.THINKING, state_callback)
             logger.info(f"Pipeline Stage: THINKING (Conversation ID: {cid})...")
             t_llm = time.perf_counter()
 
@@ -312,10 +347,18 @@ class VoicePipeline:
 
             logger.info(f"LLM generation successful ({timing.llm_duration:.2f}s): '{assistant_text[:60]}...'")
 
+            # Progressive assistant text milestone (displayed before speech generation)
+            cb_asst = on_assistant_text or self.on_assistant_text
+            if cb_asst:
+                try:
+                    cb_asst(assistant_text)
+                except Exception as e:
+                    logger.debug(f"on_assistant_text callback error: {e}")
+
             # -------------------------------------------------------------
             # Stage 4: Text-to-Speech Generation
             # -------------------------------------------------------------
-            self._state = PipelineState.GENERATING_SPEECH
+            self._set_state(PipelineState.GENERATING_SPEECH, state_callback)
             logger.info("Pipeline Stage: GENERATING_SPEECH with Qwen3-TTS...")
             t_tts = time.perf_counter()
 
@@ -335,7 +378,7 @@ class VoicePipeline:
             # -------------------------------------------------------------
             # Stage 5: Audio Playback
             # -------------------------------------------------------------
-            self._state = PipelineState.PLAYING
+            self._set_state(PipelineState.PLAYING, state_callback)
             logger.info(f"Pipeline Stage: PLAYING audio via AudioPlayer ({gen_path})...")
             t_play = time.perf_counter()
 
@@ -349,7 +392,7 @@ class VoicePipeline:
             # Pipeline Success Completion
             # -------------------------------------------------------------
             timing.total_duration = time.perf_counter() - t_start
-            self._state = PipelineState.COMPLETED
+            self._set_state(PipelineState.COMPLETED, state_callback)
             logger.info(f"Interaction COMPLETED successfully in {timing.total_duration:.2f}s")
 
             return InteractionResult(
@@ -365,7 +408,7 @@ class VoicePipeline:
 
         except Exception as e:
             timing.total_duration = time.perf_counter() - t_start
-            self._state = PipelineState.FAILED
+            self._set_state(PipelineState.FAILED, state_callback)
             logger.error(f"Pipeline interaction FAILED in stage {self._state}: {e}")
 
             # Safe cleanup of active playback
@@ -387,7 +430,151 @@ class VoicePipeline:
             )
 
         finally:
-            self._state = PipelineState.IDLE
+            self._set_state(PipelineState.IDLE, state_callback)
+            self._lock.release()
+
+    def run_text_interaction(
+        self,
+        conversation_id: Optional[str] = None,
+        text: str = "",
+        on_assistant_text: Optional[Callable[[str], None]] = None,
+        state_callback: Optional[Callable[[PipelineState], None]] = None,
+    ) -> InteractionResult:
+        """Executes a text-based interaction reusing the existing backend.
+
+        Skips audio capture and STT, sending typed text to ConversationManager,
+        synthesizing speech via Qwen3TTSClient, and playing via AudioPlayer.
+
+        Args:
+            conversation_id: UUID of conversation. If None, creates a new one.
+            text: Typed user message text.
+            on_assistant_text: Optional callback invoked immediately when LLM completes.
+            state_callback: Optional callback invoked on state transitions.
+
+        Returns:
+            InteractionResult with success status, text, and timings.
+        """
+        if not text or not text.strip():
+            raise ValueError("Input text cannot be empty or whitespace-only.")
+
+        clean_text = text.strip()
+
+        # Enforce single active interaction
+        if not self._lock.acquire(blocking=False):
+            raise RuntimeError("An interaction is already in progress.")
+
+        t_start = time.perf_counter()
+        timing = PipelineTiming()
+        cid = conversation_id or ""
+        gen_path: Optional[str] = None
+        assistant_text: Optional[str] = None
+
+        try:
+            if self.conversation_manager is None:
+                raise RuntimeError("ConversationManager is not configured on this pipeline.")
+
+            if not cid:
+                repo = getattr(self.conversation_manager, "repository", None)
+                if repo is not None and hasattr(repo, "create_conversation"):
+                    cid = repo.create_conversation("Text Interaction")
+                else:
+                    cid = str(uuid.uuid4())
+                logger.info(f"Started new conversation for text: {cid}")
+            else:
+                logger.info(f"Continuing conversation for text: {cid}")
+
+            # Stage: Conversation & Memory Processing (LLM)
+            self._set_state(PipelineState.THINKING, state_callback)
+            logger.info(f"Pipeline Stage: THINKING (Conversation ID: {cid})...")
+            t_llm = time.perf_counter()
+
+            llm_response = self.conversation_manager.process_message(
+                conversation_id=cid,
+                user_message=clean_text,
+            )
+            assistant_text = llm_response.text.strip()
+            timing.llm_duration = time.perf_counter() - t_llm
+
+            if not assistant_text:
+                raise ValueError("LLM generated an empty response text.")
+
+            logger.info(f"LLM generation successful ({timing.llm_duration:.2f}s): '{assistant_text[:60]}...'")
+
+            # Progressive assistant text milestone (displayed before speech generation)
+            cb_asst = on_assistant_text or self.on_assistant_text
+            if cb_asst:
+                try:
+                    cb_asst(assistant_text)
+                except Exception as e:
+                    logger.debug(f"on_assistant_text callback error: {e}")
+
+            # Stage: Text-to-Speech Generation
+            self._set_state(PipelineState.GENERATING_SPEECH, state_callback)
+            logger.info("Pipeline Stage: GENERATING_SPEECH with Qwen3-TTS...")
+            t_tts = time.perf_counter()
+
+            if self.tts is not None:
+                stamp = int(time.time() * 1000)
+                gen_file = self.audio_dir / f"nova_{stamp}_{uuid.uuid4().hex[:6]}.wav"
+                tts_result = self.tts.generate(
+                    text=assistant_text,
+                    output_path=str(gen_file),
+                )
+                gen_path = tts_result.audio_path
+                timing.tts_duration = time.perf_counter() - t_tts
+                logger.info(f"TTS synthesis successful ({timing.tts_duration:.2f}s, Audio: {tts_result.duration:.2f}s)")
+
+                # Stage: Audio Playback
+                self._set_state(PipelineState.PLAYING, state_callback)
+                logger.info(f"Pipeline Stage: PLAYING audio via AudioPlayer ({gen_path})...")
+                t_play = time.perf_counter()
+
+                success, play_err = self.player.play(gen_path)
+                timing.playback_duration = time.perf_counter() - t_play
+
+                if not success:
+                    raise RuntimeError(f"Audio playback failed: {play_err}")
+
+            # Pipeline Success Completion
+            timing.total_duration = time.perf_counter() - t_start
+            self._set_state(PipelineState.COMPLETED, state_callback)
+            logger.info(f"Text interaction COMPLETED successfully in {timing.total_duration:.2f}s")
+
+            return InteractionResult(
+                success=True,
+                conversation_id=cid,
+                state=PipelineState.COMPLETED,
+                user_text=clean_text,
+                assistant_text=assistant_text,
+                recorded_audio_path=None,
+                generated_audio_path=gen_path,
+                timing=timing,
+            )
+
+        except Exception as e:
+            timing.total_duration = time.perf_counter() - t_start
+            self._set_state(PipelineState.FAILED, state_callback)
+            logger.error(f"Text interaction FAILED in stage {self._state}: {e}")
+
+            try:
+                self.player.stop()
+            except Exception:
+                pass
+
+            return InteractionResult(
+                success=False,
+                conversation_id=cid,
+                state=PipelineState.FAILED,
+                user_text=clean_text,
+                assistant_text=assistant_text,
+                recorded_audio_path=None,
+                generated_audio_path=gen_path,
+                timing=timing,
+                error=str(e),
+            )
+
+        finally:
+            self._set_state(PipelineState.IDLE, state_callback)
             self._lock.release()
 
     def shutdown(self) -> None:
