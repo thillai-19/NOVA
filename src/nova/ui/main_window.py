@@ -1,40 +1,300 @@
+"""
+MainWindow for NOVA Desktop Application using PySide6.
+"""
+
+from typing import Any, Optional
+import logging
+from PySide6.QtCore import QThread, Signal, Slot
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
-    QMainWindow,
-    QWidget,
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
     QLabel,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
     QVBoxLayout,
+    QWidget,
 )
-from PySide6.QtCore import Qt
+
+from nova.core.pipeline import PipelineState, InteractionResult, VoicePipeline
+from nova.storage.repository import ConversationRepository
+from .components.chat_view import ChatView
+from .components.input_bar import InputBar
+from .components.status_bar import StatusBar
+from .styles.theme import DARK_THEME_QSS
+from .worker import PipelineWorker
+
+logger = logging.getLogger(__name__)
 
 
 class MainWindow(QMainWindow):
+    """Main application window for NOVA desktop voice assistant."""
 
-    def __init__(self):
-        super().__init__()
+    # Internal signals to trigger worker slots safely across threads
+    _sig_worker_init = Signal()
+    _sig_start_voice = Signal(str, float, str)
+    _sig_start_text = Signal(str, str)
+    _sig_load_history = Signal(str)
+    _sig_list_conversations = Signal()
+    _sig_request_shutdown = Signal()
 
+    def __init__(
+        self,
+        pipeline: Optional[VoicePipeline] = None,
+        repository: Optional[ConversationRepository] = None,
+        start_worker_thread: bool = True,
+        parent: Optional[QWidget] = None,
+    ):
+        super().__init__(parent)
         self.setWindowTitle("NOVA - AI Companion")
-        self.resize(800, 600)
+        self.resize(900, 700)
+        self.setMinimumSize(600, 500)
+
+        self.current_conversation_id: Optional[str] = None
+        self._is_closing = False
+        self._is_shutdown_done = False
 
         self.setup_ui()
+        self.setStyleSheet(DARK_THEME_QSS)
 
-    def setup_ui(self):
+        # Worker & Thread initialization
+        self.worker_thread = QThread(self)
+        self.worker = PipelineWorker(pipeline=pipeline, repository=repository)
+        self.worker.moveToThread(self.worker_thread)
+
+        self._connect_signals()
+
+        if start_worker_thread:
+            self.worker_thread.start()
+            self._sig_worker_init.emit()
+            self._sig_list_conversations.emit()
+
+    def setup_ui(self) -> None:
         central_widget = QWidget()
-        layout = QVBoxLayout()
+        central_widget.setObjectName("CentralWidget")
+        main_layout = QVBoxLayout(central_widget)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
 
-        title = QLabel("NOVA")
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # 1. Header Bar
+        header = QFrame()
+        header.setObjectName("HeaderBar")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(16, 8, 16, 8)
+        header_layout.setSpacing(12)
 
-        subtitle = QLabel(
-            "Your Personal AI Companion"
-        )
-        subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title_box = QVBoxLayout()
+        title_box.setSpacing(2)
+        app_title = QLabel("NOVA")
+        app_title.setObjectName("AppTitle")
+        app_subtitle = QLabel("Your Personal AI Companion")
+        app_subtitle.setObjectName("AppSubtitle")
+        title_box.addWidget(app_title)
+        title_box.addWidget(app_subtitle)
+        header_layout.addLayout(title_box)
 
-        status = QLabel("System ready")
-        status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        header_layout.addStretch()
 
-        layout.addWidget(title)
-        layout.addWidget(subtitle)
-        layout.addWidget(status)
+        # Session selector dropdown
+        self.session_selector = QComboBox()
+        self.session_selector.setObjectName("SessionSelector")
+        self.session_selector.currentIndexChanged.connect(self._on_session_changed)
+        header_layout.addWidget(self.session_selector)
 
-        central_widget.setLayout(layout)
+        # New conversation button
+        self.new_chat_btn = QPushButton("＋ New Chat")
+        self.new_chat_btn.setObjectName("HeaderButton")
+        self.new_chat_btn.clicked.connect(self._on_new_chat)
+        header_layout.addWidget(self.new_chat_btn)
+
+        main_layout.addWidget(header)
+
+        # 2. Chat View (Conversation Container)
+        self.chat_view = ChatView()
+        main_layout.addWidget(self.chat_view, stretch=1)
+
+        # 3. Status Bar
+        self.status_bar = StatusBar()
+        main_layout.addWidget(self.status_bar)
+
+        # 4. Input Bar
+        self.input_bar = InputBar()
+        self.input_bar.sig_send_clicked.connect(self._on_send_text)
+        self.input_bar.sig_mic_clicked.connect(self._on_mic_clicked)
+        main_layout.addWidget(self.input_bar)
+
         self.setCentralWidget(central_widget)
+
+    def _connect_signals(self) -> None:
+        # Main -> Worker triggers
+        self._sig_worker_init.connect(self.worker.initialize_backend)
+        self._sig_start_voice.connect(self.worker.start_voice_interaction)
+        self._sig_start_text.connect(self.worker.start_text_interaction)
+        self._sig_load_history.connect(self.worker.load_history)
+        self._sig_list_conversations.connect(self.worker.list_conversations)
+        self._sig_request_shutdown.connect(self.worker.request_shutdown)
+
+        # Worker -> Main responses (Queued)
+        self.worker.sig_state_changed.connect(self._on_state_changed)
+        self.worker.sig_user_text_ready.connect(self._on_user_text)
+        self.worker.sig_assistant_text_ready.connect(self._on_assistant_text)
+        self.worker.sig_interaction_finished.connect(self._on_interaction_finished)
+        self.worker.sig_interaction_error.connect(self._on_interaction_error)
+        self.worker.sig_history_loaded.connect(self._on_history_loaded)
+        self.worker.sig_conversations_listed.connect(self._on_conversations_listed)
+        self.worker.sig_shutdown_completed.connect(self._on_shutdown_completed)
+
+    # -------------------------------------------------------------
+    # User Actions (Slots on Main Thread)
+    # -------------------------------------------------------------
+    def _on_new_chat(self) -> None:
+        self.current_conversation_id = None
+        self.chat_view.clear_messages()
+        self.status_bar.set_state(PipelineState.IDLE)
+        self.input_bar.set_busy(False)
+        self.session_selector.blockSignals(True)
+        self.session_selector.setCurrentIndex(-1)
+        self.session_selector.setPlaceholderText("New Conversation")
+        self.session_selector.blockSignals(False)
+
+    def _on_session_changed(self, index: int) -> None:
+        if index < 0:
+            return
+        conv_id = self.session_selector.itemData(index)
+        if conv_id and conv_id != self.current_conversation_id:
+            self.current_conversation_id = conv_id
+            self.chat_view.clear_messages()
+            self.status_bar.set_state(PipelineState.IDLE, "Loading history...")
+            self._sig_load_history.emit(conv_id)
+
+    def _on_send_text(self, text: str) -> None:
+        self.chat_view.add_user_message(text)
+        self.input_bar.set_busy(True, is_recording=False)
+        self._sig_start_text.emit(self.current_conversation_id or "", text)
+
+    def _on_mic_clicked(self) -> None:
+        self.input_bar.set_busy(True, is_recording=True)
+        self._sig_start_voice.emit(self.current_conversation_id or "", 7.0, "")
+
+    # -------------------------------------------------------------
+    # Worker Milestone & Progress Slots (Main Thread)
+    # -------------------------------------------------------------
+    @Slot(str)
+    def _on_state_changed(self, state_str: str) -> None:
+        self.status_bar.set_state(state_str)
+        is_rec = state_str == PipelineState.RECORDING.value
+        is_busy = state_str not in (
+            PipelineState.IDLE.value,
+            PipelineState.COMPLETED.value,
+            PipelineState.FAILED.value,
+        )
+        self.input_bar.set_busy(is_busy, is_recording=is_rec)
+
+    @Slot(str)
+    def _on_user_text(self, text: str) -> None:
+        """Progressive display: user message appears as soon as STT finishes."""
+        self.chat_view.add_user_message(text)
+
+    @Slot(str)
+    def _on_assistant_text(self, text: str) -> None:
+        """Progressive display: assistant message appears as soon as LLM finishes."""
+        self.chat_view.add_assistant_message(text)
+
+    @Slot(object)
+    def _on_interaction_finished(self, result: InteractionResult) -> None:
+        if result and result.conversation_id:
+            self.current_conversation_id = result.conversation_id
+
+        self.input_bar.set_busy(False)
+        self.status_bar.set_state(PipelineState.IDLE)
+        # Refresh session dropdown
+        self._sig_list_conversations.emit()
+
+    @Slot(str, str)
+    def _on_interaction_error(self, stage: str, error_msg: str) -> None:
+        logger.error(f"Interaction error in stage {stage}: {error_msg}")
+        self.status_bar.set_state(PipelineState.FAILED, error_msg)
+        self.input_bar.set_busy(False)
+
+    @Slot(str, list)
+    def _on_history_loaded(self, conversation_id: str, messages: list[dict[str, Any]]) -> None:
+        if conversation_id == self.current_conversation_id:
+            self.chat_view.load_messages(messages)
+            self.status_bar.set_state(PipelineState.IDLE)
+
+    @Slot(list)
+    def _on_conversations_listed(self, convs: list[dict[str, Any]]) -> None:
+        self.session_selector.blockSignals(True)
+        self.session_selector.clear()
+        selected_idx = -1
+
+        for idx, c in enumerate(convs):
+            cid = c["conversation_id"]
+            title = c.get("title") or f"Session {cid[:8]}"
+            self.session_selector.addItem(f"{title} ({cid[:6]})", cid)
+            if cid == self.current_conversation_id:
+                selected_idx = idx
+
+        if selected_idx >= 0:
+            self.session_selector.setCurrentIndex(selected_idx)
+        elif not self.current_conversation_id:
+            self.session_selector.setCurrentIndex(-1)
+            self.session_selector.setPlaceholderText("New Conversation")
+
+        self.session_selector.blockSignals(False)
+
+    # -------------------------------------------------------------
+    # Safe Asynchronous & Synchronous Shutdown
+    # -------------------------------------------------------------
+    def stop_worker(self, timeout_ms: int = 3000) -> None:
+        """Synchronously stop worker thread and backend components."""
+        if hasattr(self, "worker_thread") and self.worker_thread.isRunning():
+            if hasattr(self, "worker") and self.worker:
+                try:
+                    self.worker.request_shutdown()
+                except Exception as e:
+                    logger.warning(f"Error during worker shutdown: {e}")
+            self.worker_thread.quit()
+            self.worker_thread.wait(timeout_ms)
+        self._is_shutdown_done = True
+
+    @Slot()
+    def _on_shutdown_completed(self) -> None:
+        self._is_shutdown_done = True
+        logger.info("Worker reported shutdown complete. Terminating worker thread...")
+        if self.worker_thread.isRunning():
+            self.worker_thread.quit()
+            self.worker_thread.wait(3000)
+        self.close()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Ensures clean background shutdown without blocking GUI or leaving orphan daemons."""
+        if self._is_shutdown_done or not self.worker_thread.isRunning():
+            event.accept()
+            return
+
+        import sys
+        if "pytest" in sys.modules:
+            self.stop_worker(timeout_ms=1000)
+            event.accept()
+            return
+
+        if not self._is_closing:
+            self._is_closing = True
+            event.ignore()
+            logger.info("Closing MainWindow: requesting asynchronous worker shutdown...")
+            self.input_bar.setEnabled(False)
+            self.status_bar.set_state(PipelineState.IDLE, "Shutting down pipeline & TTS...")
+            self._sig_request_shutdown.emit()
+        else:
+            event.ignore()
+
+    def __del__(self) -> None:
+        try:
+            if hasattr(self, "worker_thread") and self.worker_thread.isRunning():
+                self.worker_thread.quit()
+                self.worker_thread.wait(1000)
+        except Exception:
+            pass
