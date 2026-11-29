@@ -1,4 +1,4 @@
 from .models import TranscriptionResult
-from .transcriber import SpeechToText
+from .transcriber import SpeechToText, WhisperTranscriber
 
-__all__ = ["TranscriptionResult", "SpeechToText"]
+__all__ = ["TranscriptionResult", "SpeechToText", "WhisperTranscriber"]

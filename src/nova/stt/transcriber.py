@@ -126,3 +126,7 @@ class SpeechToText:
             audio_path=resolved_audio,
             model_path=resolved_model,
         )
+
+
+# Alias for backward compatibility and prompt naming conventions
+WhisperTranscriber = SpeechToText
