@@ -162,6 +162,41 @@ To protect the main NOVA application environment from library incompatibilities:
 - **State Machine:** Governed by `PipelineState` (`IDLE` -> `RECORDING` -> `TRANSCRIBING` -> `THINKING` -> `GENERATING_SPEECH` -> `PLAYING` -> `COMPLETED`).
 - **Concurrency & Failure Protection:** Guarded by `threading.Lock`. Downstream failures (e.g., TTS or audio player failure) preserve the stored conversation turn in SQLite without duplicating database records or re-running the LLM.
 
+### Desktop Application UI Architecture (Phase 8)
+
+The desktop UI transforms NOVA into an intuitive graphical interface using **PySide6**:
+
+1. **Threading Model:**
+   - **Main GUI Thread:** Owns the `QApplication` event loop, `MainWindow`, and all PySide6 widgets (`ChatView`, `InputBar`, `StatusBar`). Performs zero disk I/O, audio streaming, Whisper transcription, Ollama HTTP requests, or TTS processing.
+   - **Worker QThread:** Hosts `PipelineWorker(QObject)`, which executes `VoicePipeline.run_interaction()` and `VoicePipeline.run_text_interaction()`.
+   - **Communication:** Purely event-driven via queued Qt signals and slots across thread boundaries (`sig_state_changed`, `sig_user_text_ready`, `sig_assistant_text_ready`, `sig_interaction_finished`, `sig_interaction_error`, `sig_history_loaded`, `sig_conversations_listed`, `sig_shutdown_completed`).
+
+2. **Progressive Message Milestones:**
+   - In voice interactions, user speech is transcribed and emitted immediately via `on_user_text`, rendering the user message bubble in `ChatView` without waiting for the LLM.
+   - Assistant text is emitted immediately via `on_assistant_text` as soon as Ollama finishes generating, displaying the assistant message bubble while Qwen3-TTS synthesizes audio and AudioPlayer plays it.
+
+3. **Dual Interaction Modes:**
+   - **Voice Mode:** Triggered by the microphone button; captures microphone audio, runs STT, queries LLM/memory, synthesizes speech, and plays audio.
+   - **Text Mode:** Triggered by typing and pressing Enter or Send; skips audio capture and STT, sending text directly to `ConversationManager`, synthesizing speech, and playing response audio.
+
+4. **Session Management:**
+   - Session selector dropdown in the header lists recent conversations.
+   - "＋ New Chat" button starts a fresh conversation turn.
+   - All session and message retrieval operates through `ConversationRepository`, preventing direct SQLite database access from UI widgets.
+
+5. **Asynchronous Non-Blocking Shutdown:**
+   - Closing the window intercepts `closeEvent`, informs the user in `StatusBar`, requests asynchronous worker shutdown, terminates the backend pipeline and isolated TTS worker daemon, stops the `QThread`, and accepts the close event. Synchronous `stop_worker()` is also provided for headless test execution.
+
+6. **Component Breakdown (`src/nova/ui/`):**
+   - `app.py`: CLI entrypoint and application factory (`create_app()`, `main()`).
+   - `main_window.py`: Root `QMainWindow` orchestrating widgets, worker thread, and session switching.
+   - `worker.py`: `PipelineWorker(QObject)` executing backend jobs on worker thread.
+   - `components/chat_view.py`: `ChatView(QScrollArea)` managing scrollable `MessageBubble` widgets.
+   - `components/message_bubble.py`: Styled user vs assistant chat bubbles with timestamps.
+   - `components/input_bar.py`: `InputBar(QFrame)` housing text input, Send button, and reactive Microphone button.
+   - `components/status_bar.py`: `StatusBar(QFrame)` with color badges reacting to `PipelineState`.
+   - `styles/theme.py`: Custom dark QSS stylesheet and color palette.
+
 ## 8. Design Principles
 
 1. **Modularity:** Keep components independent.

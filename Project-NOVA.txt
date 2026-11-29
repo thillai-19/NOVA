@@ -55,11 +55,16 @@ PHASE COMPLETION STATUS
     - Full test suite: 271 unit/integration tests passing (0 failures)
     - Real hardware verification on MacBook Pro M2 Pro
 
-[ ] Phase 8: Desktop Application UI (PySide6)
-    - Graphical conversation interface
-    - Microphone controls and visual audio feedback
-    - State indicator (Recording, Thinking, Speaking)
-    - Memory inspection and conversation switching
+[x] Phase 8: Desktop Application UI (PySide6)
+    - Modern Dark Mode GUI built with PySide6 (`MainWindow`, `ChatView`, `InputBar`, `StatusBar`)
+    - Threading Architecture: Dedicated `PipelineWorker(QObject)` moved to `QThread`
+    - Strictly queued signal/slot communication across thread boundaries; main GUI thread never blocks
+    - Progressive Message Display: User text appears immediately after STT; assistant text appears immediately after LLM (before speech synthesis and playback)
+    - Unified Dual-Input: Microphone button triggers voice pipeline; text field triggers typed interaction
+    - Session management: Dynamic session selector dropdown and "＋ New Chat" button backed by `ConversationRepository`
+    - Safe asynchronous background shutdown: cleanly stops pipeline and TTS worker daemon on window close
+    - Full automated test suite: 286 tests passing (0 failures), including headless offscreen UI and worker tests
+    - End-to-end hardware validation on MacBook Pro M2 Pro with live Ollama LLM, TTS, and sound playback
 
 [ ] Phase 9: Real-Time Interaction & Advanced Capabilities
     - Voice Activity Detection (VAD)
