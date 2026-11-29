@@ -1,0 +1,68 @@
+================================================================================
+PROJECT NOVA — ARCHITECTURE, ROADMAP & PHASE TRACKING
+================================================================================
+Project: NOVA (Neural Operated Voice Assistant)
+Platform: macOS (Apple Silicon M-Series)
+Core Tech: Python 3.11, PySide6, Sounddevice, Whisper, Ollama (Qwen3:8b, Nomic-Embed-Text),
+           Qwen3-TTS-MLX (1.7B Base), SQLite.
+
+--------------------------------------------------------------------------------
+PHASE COMPLETION STATUS
+--------------------------------------------------------------------------------
+[x] Phase 1: Audio Capture & Validation Subsystem
+    - AudioRecorder (16kHz, mono, PCM_16)
+    - DeviceManager & PortAudio pre-flight checking
+    - AudioValidator (format, channels, duration, silence threshold)
+    - AudioPlayer (sounddevice playback)
+
+[x] Phase 2: Speech-to-Text (STT) Subsystem
+    - Whisper CLI integration (ggml-small.en.bin)
+    - SpeechToText (WhisperTranscriber) with timing and metadata
+    - Error handling, timeouts, validation
+
+[x] Phase 3: Local LLM & Conversation Management
+    - Ollama client integration (qwen3:8b)
+    - SQLite database manager, message persistence, conversation sessions
+    - ConversationManager core workflow
+
+[x] Phase 4: Long-Term Memory & Hybrid Retrieval
+    - SQLite memory schema with categories & importance ratings
+    - SemanticRetriever via nomic-embed-text embeddings
+    - KeywordRetriever via SQLite FTS5 / BM25
+    - HybridRetriever with Reciprocal Rank Fusion (RRF)
+    - MemoryRanker (relevance, importance, recency scoring)
+    - ContextBuilder (<long_term_memory> injection)
+
+[x] Phase 5: Broad Memory Query Classification & Context Optimization
+    - Query intent classifier (broad personal recall, category recall, specific query)
+    - Full prompt verification tests
+    - Dynamic retrieval path selection
+
+[x] Phase 6: Text-to-Speech (TTS) with Personal Voice Cloning
+    - Isolated virtual environment (.venv-tts) for Apple Silicon MLX
+    - Qwen/Qwen3-TTS-12Hz-1.7B-Base running via Qwen3-TTS-MLX
+    - Line-buffered JSON-lines IPC protocol between .venv and .venv-tts
+    - Zero-shot personal voice cloning with speaker embedding caching
+    - High-fidelity 24kHz speech generation (do_sample=True)
+
+[x] Phase 7: Complete Voice Pipeline Integration
+    - Orchestration layer: VoicePipeline in src/nova/core/pipeline.py
+    - Sequential lifecycle: IDLE -> RECORDING -> TRANSCRIBING -> THINKING ->
+      GENERATING_SPEECH -> PLAYING -> COMPLETED
+    - Re-entrancy protection and concurrency locking
+    - Non-blocking error boundaries and resource cleanup
+    - Multi-turn conversation continuation and cross-conversation recall verified
+    - Full test suite: 271 unit/integration tests passing (0 failures)
+    - Real hardware verification on MacBook Pro M2 Pro
+
+[ ] Phase 8: Desktop Application UI (PySide6)
+    - Graphical conversation interface
+    - Microphone controls and visual audio feedback
+    - State indicator (Recording, Thinking, Speaking)
+    - Memory inspection and conversation switching
+
+[ ] Phase 9: Real-Time Interaction & Advanced Capabilities
+    - Voice Activity Detection (VAD)
+    - Streaming responses & interruption handling
+    - Desktop automation and external tools
+================================================================================

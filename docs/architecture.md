@@ -151,6 +151,17 @@ To protect the main NOVA application environment from library incompatibilities:
 3. **Client Abstraction Layer (`client.py`):** `Qwen3TTSClient` conforms to the `TTSEngine` protocol. Handles process lifecycle, command serialization, prompt embedding caching, and crash recovery.
 4. **Voice Cloning & Playback:** Caches speaker embeddings and reference codebooks from reference recordings (e.g., `experiments/test_audio.wav`). Synthesizes 24kHz float32 audio via autoregressive sampling (`do_sample=True`) and plays generated speech seamlessly through `AudioPlayer`.
 
+### Sequential Voice Pipeline Orchestration (Phase 7)
+
+`VoicePipeline` (`src/nova/core/pipeline.py`) coordinates all subsystem boundaries in a clean sequential lifecycle:
+- **Audio Capture & Validation:** AudioRecorder captures microphone input; AudioValidator checks format, sample rate (16kHz), duration, and silence threshold.
+- **Speech-to-Text:** WhisperTranscriber converts audio to text, verifying non-empty transcription.
+- **Conversation & Memory:** ConversationManager handles memory extraction, intent classification, hybrid retrieval, ranking, prompt building, LLM generation (Ollama `qwen3:8b`), and exchange persistence in SQLite.
+- **Speech Synthesis:** Qwen3TTSClient synthesizes the assistant's response in the user's cloned voice.
+- **Audio Playback:** AudioPlayer plays the generated WAV file through macOS speakers.
+- **State Machine:** Governed by `PipelineState` (`IDLE` -> `RECORDING` -> `TRANSCRIBING` -> `THINKING` -> `GENERATING_SPEECH` -> `PLAYING` -> `COMPLETED`).
+- **Concurrency & Failure Protection:** Guarded by `threading.Lock`. Downstream failures (e.g., TTS or audio player failure) preserve the stored conversation turn in SQLite without duplicating database records or re-running the LLM.
+
 ## 8. Design Principles
 
 1. **Modularity:** Keep components independent.
