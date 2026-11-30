@@ -1,4 +1,5 @@
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
+import numpy as np
 import pytest
 import sounddevice as sd
 from nova.audio import DeviceManager, AudioRecorder
@@ -86,6 +87,38 @@ def test_recorder_passes_configured_dtype_to_validation(mock_query, mock_check, 
         dtype="int16",
     )
     mock_rec.assert_called_once()
+
+
+@patch("nova.audio.recorder.sf.write")
+@patch("nova.audio.recorder.sd.InputStream")
+@patch("nova.audio.device_manager.sd.check_input_settings")
+@patch("nova.audio.device_manager.sd.query_devices", side_effect=_mock_query_devices)
+def test_recorder_start_and_stop_recording(mock_query, mock_check, mock_stream_cls, mock_sf_write, tmp_path):
+    mock_stream = MagicMock()
+    mock_stream_cls.return_value = mock_stream
+
+    recorder = AudioRecorder(device=0, sample_rate=16000, channels=1)
+    assert recorder.is_recording is False
+
+    # Start recording
+    recorder.start_recording()
+    assert recorder.is_recording is True
+    mock_stream.start.assert_called_once()
+
+    # Simulate capturing an audio chunk
+    callback = mock_stream_cls.call_args[1]["callback"]
+    dummy_chunk = np.zeros((1600, 1), dtype=np.float32)
+    callback(dummy_chunk, 1600, None, None)
+
+    # Stop recording and save
+    out_file = tmp_path / "test_rec.wav"
+    data = recorder.stop_recording(output_path=str(out_file))
+
+    assert recorder.is_recording is False
+    mock_stream.stop.assert_called_once()
+    mock_stream.close.assert_called_once()
+    assert data.shape == (1600, 1)
+    mock_sf_write.assert_called_once()
 
 
 @patch("nova.audio.device_manager.sd.check_input_settings")

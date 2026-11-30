@@ -4,6 +4,7 @@ Uses PySide6 and mock pipeline components.
 """
 
 import os
+from pathlib import Path
 from unittest.mock import MagicMock
 import pytest
 from PySide6.QtCore import QCoreApplication
@@ -107,6 +108,40 @@ def test_worker_voice_interaction(qapp, mock_pipeline, mock_repository):
     assert PipelineState.THINKING.value in states
 
 
+def test_worker_start_stop_recording(qapp, mock_pipeline, mock_repository):
+    """Verifies that start_recording and stop_recording properly trigger recorder and pipeline."""
+    mock_pipeline.audio_dir = Path("/tmp")
+    mock_pipeline.recorder = MagicMock()
+
+    def fake_run_interaction(conversation_id, record_duration, input_audio_path, on_user_text, on_assistant_text, state_callback):
+        return InteractionResult(
+            success=True,
+            conversation_id=conversation_id,
+            state=PipelineState.COMPLETED,
+            user_text="Recorded voice query",
+            assistant_text="Recorded voice reply",
+        )
+
+    mock_pipeline.run_interaction.side_effect = fake_run_interaction
+    worker = PipelineWorker(pipeline=mock_pipeline, repository=mock_repository)
+
+    states = []
+    finished_results = []
+    worker.sig_state_changed.connect(lambda s: states.append(s))
+    worker.sig_interaction_finished.connect(lambda r: finished_results.append(r))
+
+    # 1. Start recording
+    worker.start_recording(conversation_id="conv-toggle-123")
+    mock_pipeline.recorder.start_recording.assert_called_once()
+    assert PipelineState.RECORDING.value in states
+
+    # 2. Stop recording
+    worker.stop_recording()
+    mock_pipeline.recorder.stop_recording.assert_called_once()
+    assert len(finished_results) == 1
+    assert finished_results[0].conversation_id == "conv-toggle-123"
+
+
 def test_worker_text_interaction(qapp, mock_pipeline, mock_repository):
     """Verifies progressive signals during text interaction."""
     def fake_run_text_interaction(conversation_id, text, on_assistant_text, state_callback):
@@ -171,6 +206,20 @@ def test_worker_list_conversations(qapp, mock_pipeline, mock_repository):
     assert len(conv_lists) == 1
     assert len(conv_lists[0]) == 2
     assert conv_lists[0][0]["conversation_id"] == "conv-1"
+
+
+def test_worker_delete_conversation(qapp, mock_pipeline, mock_repository):
+    """Verifies that delete_conversation calls repository and refreshes conversation list."""
+    worker = PipelineWorker(pipeline=mock_pipeline, repository=mock_repository)
+
+    conv_lists = []
+    worker.sig_conversations_listed.connect(lambda lst: conv_lists.append(lst))
+
+    worker.delete_conversation("conv-1")
+
+    mock_repository.delete_conversation.assert_called_once_with("conv-1")
+    mock_repository.list_conversations.assert_called_once()
+    assert len(conv_lists) == 1
 
 
 def test_worker_interaction_error(qapp, mock_pipeline, mock_repository):

@@ -41,6 +41,7 @@ def test_main_window_creation(qapp):
     assert window.status_bar is not None
     assert window.session_selector is not None
     assert window.new_chat_btn is not None
+    assert window.delete_chat_btn is not None
 
     window.close()
 
@@ -57,6 +58,58 @@ def test_message_bubble(qapp):
     asst_bubble = MessageBubble(role="assistant", text="Hello! How can I help you?", timestamp="10:01 AM")
     assert asst_bubble.role == "assistant"
     assert "Hello! How can I help you?" in asst_bubble.text_label.text()
+
+
+def test_message_bubble_markdown_formatting(qapp):
+    """Verifies that raw LLM markdown symbols like '###' and '**' are cleaned and formatted."""
+    raw_markdown = (
+        "### **AI Examples (Broader Scope)**\n"
+        "1. **Virtual Assistants**: Use **NLP**.\n"
+        "### **Key Difference**:\n"
+        "- **AI** is broad.\n"
+        "- **ML** is a subset."
+    )
+    bubble = MessageBubble(role="assistant", text=raw_markdown)
+    rendered = bubble.text_label.text()
+
+    # Raw markers must be stripped
+    assert "###" not in rendered
+    assert "**" not in rendered
+
+    # Rich formatted tags must be present
+    assert "AI Examples (Broader Scope)" in rendered
+    assert "Key Difference:" in rendered
+    assert "&bull;" in rendered
+    assert "Virtual Assistants" in rendered
+
+
+def test_toggle_mic_recording(qapp):
+    """Verifies push-to-start / push-to-stop microphone toggle behavior in MainWindow."""
+    window = MainWindow(start_worker_thread=False)
+
+    start_calls = []
+    stop_calls = []
+    window._sig_start_recording.connect(lambda cid: start_calls.append(cid))
+    window._sig_stop_recording.connect(lambda: stop_calls.append(True))
+
+    # Click 1: Start recording
+    assert window._is_recording is False
+    window.input_bar.mic_btn.click()
+    assert window._is_recording is True
+    assert len(start_calls) == 1
+    assert len(stop_calls) == 0
+    assert window.input_bar.mic_btn.text() == "⏹ Stop"
+    assert window.input_bar.mic_btn.isEnabled() is True  # Must stay enabled so user can stop!
+
+    # Click 2: Stop recording
+    window.input_bar.mic_btn.click()
+    assert window._is_recording is False
+    assert len(start_calls) == 1
+    assert len(stop_calls) == 1
+    assert window.input_bar.mic_btn.text() == "⏳ Processing..."
+    assert window.input_bar.mic_btn.isEnabled() is False
+
+    window.close()
 
 
 def test_chat_view(qapp):
@@ -157,9 +210,9 @@ def test_status_bar_transitions(qapp):
     status_bar.set_state(PipelineState.THINKING)
     assert "thinking" in status_bar.state_badge.text().lower()
 
-    # GENERATING_SPEECH
+    # GENERATING_SPEECH (shows thinking until TTS audio playback is ready)
     status_bar.set_state(PipelineState.GENERATING_SPEECH)
-    assert "generating speech" in status_bar.state_badge.text().lower()
+    assert "thinking" in status_bar.state_badge.text().lower()
 
     # PLAYING
     status_bar.set_state(PipelineState.PLAYING)
