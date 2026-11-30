@@ -359,6 +359,26 @@ class ConversationRepository:
         with self.db.session() as conn:
             conn.execute("DELETE FROM conversations;")
 
+    def reset_all_data(self) -> None:
+        """
+        Completely reset database: clears all conversations, messages, and memories.
+        """
+        self.db.clear_all_data()
+
+    def get_user_name(self) -> Optional[str]:
+        """Returns the user's active name from memories if present."""
+        import re
+        with self.db.session() as conn:
+            row = conn.execute(
+                "SELECT memory_content FROM user_memories WHERE status = 'active' AND memory_content LIKE 'User''s name is%' ORDER BY updated_at DESC LIMIT 1"
+            ).fetchone()
+            if row:
+                content = row["memory_content"]
+                m = re.search(r"user's name is\s+([^.]+)", content, re.IGNORECASE)
+                if m:
+                    return m.group(1).strip()
+        return None
+
     def delete_conversation(self, conversation_id: str) -> None:
 
         if not isinstance(conversation_id, str) or not conversation_id.strip():

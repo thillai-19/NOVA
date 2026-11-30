@@ -111,6 +111,22 @@ class DatabaseManager:
                 "INSERT INTO memories_fts(memories_fts) VALUES('rebuild');"
             )
 
+    def clear_all_data(self) -> None:
+        """Completely clears all conversations, messages, memories, and rebuilds FTS indexes."""
+        with self.session() as conn:
+            conn.execute("DELETE FROM messages;")
+            conn.execute("DELETE FROM conversations;")
+            conn.execute("DELETE FROM memory_sources;")
+            conn.execute("DELETE FROM user_memories;")
+            conn.execute("INSERT INTO messages_fts(messages_fts) VALUES('rebuild');")
+            conn.execute("INSERT INTO memories_fts(memories_fts) VALUES('rebuild');")
+
+        conn = self._get_connection()
+        try:
+            conn.execute("VACUUM;")
+        finally:
+            conn.close()
+
     def _create_base_schema(
         self,
         conn: sqlite3.Connection,

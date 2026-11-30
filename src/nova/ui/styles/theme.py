@@ -32,21 +32,21 @@ QLabel#AppSubtitle {
 
 /* Header Buttons & Combo Box */
 QPushButton#HeaderButton {
-    background-color: #334155;
-    color: #f8fafc;
-    border: 1px solid #475569;
+    background-color: #0284c7;
+    color: #ffffff;
+    border: 1px solid #0369a1;
     border-radius: 6px;
-    padding: 6px 12px;
-    font-weight: 500;
+    padding: 6px 14px;
+    font-weight: 600;
 }
 
 QPushButton#HeaderButton:hover {
-    background-color: #475569;
-    border-color: #64748b;
+    background-color: #0369a1;
+    border-color: #38bdf8;
 }
 
 QPushButton#HeaderButton:pressed {
-    background-color: #1e293b;
+    background-color: #075985;
 }
 
 QPushButton#HeaderDeleteButton {
@@ -66,6 +66,25 @@ QPushButton#HeaderDeleteButton:hover {
 
 QPushButton#HeaderDeleteButton:pressed {
     background-color: #450a0a;
+}
+
+QPushButton#HeaderResetButton {
+    background-color: #1e293b;
+    color: #fbbf24;
+    border: 1px solid #78350f;
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-weight: 500;
+}
+
+QPushButton#HeaderResetButton:hover {
+    background-color: #78350f;
+    color: #fef3c7;
+    border-color: #f59e0b;
+}
+
+QPushButton#HeaderResetButton:pressed {
+    background-color: #451a03;
 }
 
 QComboBox#SessionSelector {

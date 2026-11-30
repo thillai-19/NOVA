@@ -245,3 +245,19 @@ def test_migration_triggers_reject_invalid_source_records(db_manager):
                 """,
                 ("memory-trigger-test",),
             )
+
+
+def test_clear_all_data(db_manager):
+    with db_manager.session() as conn:
+        conn.execute("INSERT INTO conversations (conversation_id, title) VALUES ('c1', 'Title')")
+        conn.execute("INSERT INTO messages (message_id, conversation_id, role, content, sequence_number) VALUES ('m1', 'c1', 'user', 'hi', 1)")
+        conn.execute("INSERT INTO user_memories (memory_id, category, memory_content, source_type) VALUES ('mem1', 'general', 'User likes Python', 'explicit')")
+        conn.execute("INSERT INTO memory_sources (memory_id, conversation_id) VALUES ('mem1', 'c1')")
+
+    db_manager.clear_all_data()
+
+    with db_manager.session() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM conversations").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM user_memories").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM memory_sources").fetchone()[0] == 0

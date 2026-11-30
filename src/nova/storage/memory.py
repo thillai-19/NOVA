@@ -307,3 +307,17 @@ class MemoryManager:
                 "SELECT * FROM user_memories WHERE status = 'active' ORDER BY importance DESC"
             )
             return [dict(row) for row in cursor.fetchall()]
+
+    def get_user_name(self) -> Optional[str]:
+        """Returns the user's active name from memories if present."""
+        with self.db.session() as conn:
+            cursor = conn.execute(
+                "SELECT memory_content FROM user_memories WHERE status = 'active' AND memory_content LIKE 'User''s name is%' ORDER BY updated_at DESC LIMIT 1"
+            )
+            row = cursor.fetchone()
+            if row:
+                content = row["memory_content"]
+                m = re.search(r"user's name is\s+([^.]+)", content, re.IGNORECASE)
+                if m:
+                    return m.group(1).strip()
+        return None

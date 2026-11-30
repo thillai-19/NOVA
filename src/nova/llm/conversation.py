@@ -1,9 +1,11 @@
 
 import logging
+import re
 
 from nova.storage.database import DatabaseManager
 from nova.storage.memory import MemoryManager
 from nova.retrieval.context_builder import MemoryContextBuilder
+from nova.retrieval.model import RetrievalResult
 from nova.retrieval.extractor import (
     extract_memories_from_text,
     has_explicit_memory_request,
@@ -129,6 +131,27 @@ class ConversationManager:
             else:
                 retrieved = []
 
+            # If user message is a greeting or general intro, ensure active name memory is included
+            is_greeting = bool(re.search(r"^\s*(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|howdy|greetings)\b", user_message, re.IGNORECASE))
+            if is_greeting and hasattr(self, "memory_manager") and self.memory_manager:
+                try:
+                    name_memories = [m for m in self.memory_manager.get_active_memories() if "user's name is" in m.get("memory_content", "").lower()]
+                    for nm in name_memories:
+                        if not any(getattr(r, "memory_id", None) == nm.get("memory_id") for r in retrieved):
+                            res_obj = RetrievalResult(
+                                memory_id=nm["memory_id"],
+                                content=nm["memory_content"],
+                                category=nm.get("category", "general"),
+                                importance=nm.get("importance", 5),
+                                confidence=float(nm.get("confidence", 1.0)),
+                                created_at=str(nm.get("created_at", "")),
+                                score=1.0,
+                                retrieval_method="greeting_active",
+                            )
+                            retrieved.insert(0, res_obj)
+                except Exception:
+                    pass
+
             ranked = self.ranker.rank(
                 retrieved,
                 limit=10,
@@ -150,7 +173,7 @@ class ConversationManager:
         system_instruction = (
             "You are NOVA, a helpful personal AI assistant.\n"
             "Grounding & Operational Guidelines:\n"
-            "1. Personal Memory & History: Use the provided long-term memories and recent conversation history to answer personal questions about the user.\n"
+            "1. Personal Memory & History: Use the provided long-term memories and recent conversation history to answer personal questions about the user. When the user's name is present in long-term memories and they say hello, hi, hey, or greet you, greet them warmly by their name.\n"
             "2. Unrecorded Information: If asked about personal facts, preferences, reminders, or details about the user that are NOT present in the conversation history or long-term memories, state politely that you do not have that information recorded rather than guessing or fabricating.\n"
             "3. Reminders & Tasks: You can record, remember, and recall tasks or reminders for the user. However, you do NOT have external messaging (SMS, WhatsApp, email) or automated scheduling capabilities. You cannot send texts, make calls, or contact third parties. When a reminder is stored or recalled, confirm that you have saved the reminder to remind the USER to take the action when you next speak, rather than claiming you will contact or message someone yourself.\n"
             "4. Memory Persistence Confirmation: Under NO circumstances should you state or imply that you have saved, stored, or remembered information unless explicitly confirmed in the system prompt. If the operation failed or no memory was extracted, be transparent and follow the system directive.\n"

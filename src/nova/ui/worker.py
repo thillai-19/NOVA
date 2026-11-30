@@ -28,6 +28,8 @@ class PipelineWorker(QObject):
     # Conversation management signals
     sig_history_loaded = Signal(str, list)     # conversation_id, list[dict]
     sig_conversations_listed = Signal(list)    # list[dict]
+    sig_database_reset = Signal(bool)          # success
+    sig_db_status = Signal(bool, str)          # has_data, user_name
 
     # Lifecycle signals
     sig_ready = Signal()
@@ -240,6 +242,58 @@ class PipelineWorker(QObject):
         except Exception as e:
             logger.exception(f"Error handling delete_conversation: {e}")
             self.sig_interaction_error.emit("DELETE", str(e))
+
+    @Slot()
+    def reset_database(self) -> None:
+        """Erases all conversations, messages, and memories from the database."""
+        try:
+            repo = self.repository
+            if repo is None and self.pipeline and self.pipeline.conversation_manager:
+                repo = getattr(self.pipeline.conversation_manager, "repository", None)
+
+            if repo:
+                repo.reset_all_data()
+            elif self.pipeline and self.pipeline.conversation_manager and hasattr(self.pipeline.conversation_manager, "db"):
+                self.pipeline.conversation_manager.db.clear_all_data()
+
+            if self.pipeline and self.pipeline.conversation_manager:
+                hr = getattr(self.pipeline.conversation_manager, "hybrid_retriever", None)
+                if hr and hasattr(hr, "semantic_retriever"):
+                    try:
+                        hr.semantic_retriever.index_all_memories()
+                    except Exception:
+                        pass
+
+            logger.info("Database completely reset.")
+            self.sig_database_reset.emit(True)
+            self.list_conversations()
+        except Exception as e:
+            logger.exception(f"Error resetting database: {e}")
+            self.sig_interaction_error.emit("RESET", str(e))
+            self.sig_database_reset.emit(False)
+
+    @Slot()
+    def check_db_status(self) -> None:
+        """Checks if database has existing conversations or an active user name."""
+        try:
+            repo = self.repository
+            if repo is None and self.pipeline and self.pipeline.conversation_manager:
+                repo = getattr(self.pipeline.conversation_manager, "repository", None)
+
+            user_name = ""
+            has_data = False
+            if repo:
+                convs = repo.list_conversations(limit=1)
+                has_data = len(convs) > 0
+                u_name = repo.get_user_name()
+                if u_name:
+                    user_name = u_name
+                    has_data = True
+
+            self.sig_db_status.emit(has_data, user_name)
+        except Exception as e:
+            logger.debug(f"Error checking db status: {e}")
+            self.sig_db_status.emit(False, "")
 
     @Slot()
     def request_shutdown(self) -> None:

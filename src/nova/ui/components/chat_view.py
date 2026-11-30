@@ -110,6 +110,10 @@ class ChatView(QScrollArea):
 
         self.scroll_to_bottom()
 
+    def set_placeholder_text(self, text: str) -> None:
+        """Sets the placeholder or welcome greeting displayed when chat is empty."""
+        self.empty_label.setText(text)
+
     def scroll_to_bottom(self) -> None:
         """Smoothly scrolls the view to the latest message."""
         QTimer.singleShot(50, self._do_scroll_bottom)

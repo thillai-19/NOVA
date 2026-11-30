@@ -41,6 +41,8 @@ class MainWindow(QMainWindow):
     _sig_load_history = Signal(str)
     _sig_list_conversations = Signal()
     _sig_delete_conversation = Signal(str)
+    _sig_reset_database = Signal()
+    _sig_check_db_status = Signal()
     _sig_request_shutdown = Signal()
 
     def __init__(
@@ -104,20 +106,30 @@ class MainWindow(QMainWindow):
         # Session selector dropdown
         self.session_selector = QComboBox()
         self.session_selector.setObjectName("SessionSelector")
+        self.session_selector.setToolTip("Select or switch previous conversations")
         self.session_selector.currentIndexChanged.connect(self._on_session_changed)
         header_layout.addWidget(self.session_selector)
 
         # New conversation button
         self.new_chat_btn = QPushButton("＋ New Chat")
         self.new_chat_btn.setObjectName("HeaderButton")
+        self.new_chat_btn.setToolTip("Start a fresh conversation")
         self.new_chat_btn.clicked.connect(self._on_new_chat)
         header_layout.addWidget(self.new_chat_btn)
 
         # Delete conversation button
         self.delete_chat_btn = QPushButton("🗑 Delete Chat")
         self.delete_chat_btn.setObjectName("HeaderDeleteButton")
+        self.delete_chat_btn.setToolTip("Delete currently active chat")
         self.delete_chat_btn.clicked.connect(self._on_delete_chat)
         header_layout.addWidget(self.delete_chat_btn)
+
+        # Reset all data button
+        self.reset_db_btn = QPushButton("🔄 Reset All Data")
+        self.reset_db_btn.setObjectName("HeaderResetButton")
+        self.reset_db_btn.setToolTip("Erase all conversations, messages, and memories to start completely fresh")
+        self.reset_db_btn.clicked.connect(self._on_reset_db)
+        header_layout.addWidget(self.reset_db_btn)
 
         main_layout.addWidget(header)
 
@@ -147,6 +159,8 @@ class MainWindow(QMainWindow):
         self._sig_load_history.connect(self.worker.load_history)
         self._sig_list_conversations.connect(self.worker.list_conversations)
         self._sig_delete_conversation.connect(self.worker.delete_conversation)
+        self._sig_reset_database.connect(self.worker.reset_database)
+        self._sig_check_db_status.connect(self.worker.check_db_status)
         self._sig_request_shutdown.connect(self.worker.request_shutdown)
 
         # Worker -> Main responses (Queued)
@@ -157,6 +171,8 @@ class MainWindow(QMainWindow):
         self.worker.sig_interaction_error.connect(self._on_interaction_error)
         self.worker.sig_history_loaded.connect(self._on_history_loaded)
         self.worker.sig_conversations_listed.connect(self._on_conversations_listed)
+        self.worker.sig_database_reset.connect(self._on_database_reset)
+        self.worker.sig_db_status.connect(self._on_db_status)
         self.worker.sig_shutdown_completed.connect(self._on_shutdown_completed)
 
     # -------------------------------------------------------------
@@ -165,12 +181,13 @@ class MainWindow(QMainWindow):
     def _on_new_chat(self) -> None:
         self.current_conversation_id = None
         self.chat_view.clear_messages()
-        self.status_bar.set_state(PipelineState.IDLE)
+        self.status_bar.set_state(PipelineState.IDLE, "Started new conversation.")
         self.input_bar.set_busy(False)
         self.session_selector.blockSignals(True)
         self.session_selector.setCurrentIndex(-1)
-        self.session_selector.setPlaceholderText("New Conversation")
+        self.session_selector.setPlaceholderText("💬 New Conversation")
         self.session_selector.blockSignals(False)
+        self._sig_check_db_status.emit()
 
     def _on_delete_chat(self) -> None:
         if not self.current_conversation_id:
@@ -178,10 +195,11 @@ class MainWindow(QMainWindow):
             self.status_bar.set_state(PipelineState.IDLE)
             return
 
+        current_title = self.session_selector.currentText() or "this chat"
         confirm = QMessageBox.question(
             self,
             "Delete Conversation",
-            "Are you sure you want to permanently delete this chat and its history?",
+            f"Are you sure you want to permanently delete:\n{current_title}?\n\nThis will remove its message history.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -192,9 +210,28 @@ class MainWindow(QMainWindow):
             self.status_bar.set_state(PipelineState.IDLE, "Conversation deleted.")
             self.session_selector.blockSignals(True)
             self.session_selector.setCurrentIndex(-1)
-            self.session_selector.setPlaceholderText("New Conversation")
+            self.session_selector.setPlaceholderText("💬 New Conversation")
             self.session_selector.blockSignals(False)
             self._sig_delete_conversation.emit(cid_to_delete)
+
+    def _on_reset_db(self) -> None:
+        confirm = QMessageBox.warning(
+            self,
+            "Reset All Data",
+            "Are you sure you want to erase everything in the database?\n\n"
+            "This will permanently delete:\n"
+            "• All conversations and chat history\n"
+            "• All stored user memories and preferences\n\n"
+            "You will be able to start completely fresh.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirm == QMessageBox.StandardButton.Yes:
+            self.current_conversation_id = None
+            self.chat_view.clear_messages()
+            self.status_bar.set_state(PipelineState.IDLE, "Erasing database...")
+            self.input_bar.set_busy(True)
+            self._sig_reset_database.emit()
 
     def _on_session_changed(self, index: int) -> None:
         if index < 0:
@@ -291,7 +328,8 @@ class MainWindow(QMainWindow):
         for idx, c in enumerate(convs):
             cid = c["conversation_id"]
             title = c.get("title") or f"Session {cid[:8]}"
-            self.session_selector.addItem(f"{title} ({cid[:6]})", cid)
+            display_title = f"💬 {title}"
+            self.session_selector.addItem(display_title, cid)
             if cid == self.current_conversation_id:
                 selected_idx = idx
 
@@ -299,9 +337,46 @@ class MainWindow(QMainWindow):
             self.session_selector.setCurrentIndex(selected_idx)
         elif not self.current_conversation_id:
             self.session_selector.setCurrentIndex(-1)
-            self.session_selector.setPlaceholderText("New Conversation")
+            self.session_selector.setPlaceholderText("💬 New Conversation")
 
         self.session_selector.blockSignals(False)
+        self._sig_check_db_status.emit()
+
+    @Slot(bool)
+    def _on_database_reset(self, success: bool) -> None:
+        self.input_bar.set_busy(False)
+        if success:
+            self.current_conversation_id = None
+            self.chat_view.clear_messages()
+            welcome_text = (
+                "👋 Hello! I'm NOVA, your personal AI voice companion.\n\n"
+                "Everything has been reset and we are starting fresh! What should I call you?\n"
+                "(Speak or type your name to get started)"
+            )
+            self.chat_view.set_placeholder_text(welcome_text)
+            self.status_bar.set_state(PipelineState.IDLE, "Database cleared. Starting completely fresh!")
+            self._sig_list_conversations.emit()
+            self._sig_check_db_status.emit()
+        else:
+            self.status_bar.set_state(PipelineState.FAILED, "Failed to reset database.")
+
+    @Slot(bool, str)
+    def _on_db_status(self, has_data: bool, user_name: str) -> None:
+        if not has_data or not user_name:
+            welcome_text = (
+                "👋 Hello! I'm NOVA, your personal AI voice companion.\n\n"
+                "It looks like we are starting fresh! What should I call you?\n"
+                "(Speak or type your name to get started)"
+            )
+            self.chat_view.set_placeholder_text(welcome_text)
+            if not self.current_conversation_id and self.chat_view.count() == 0:
+                self.status_bar.set_state(PipelineState.IDLE, "Welcome to NOVA! Tell me your name to begin.")
+        else:
+            welcome_text = (
+                f"👋 Welcome back, {user_name}!\n\n"
+                "Click the microphone or type a message below to talk to NOVA."
+            )
+            self.chat_view.set_placeholder_text(welcome_text)
 
     # -------------------------------------------------------------
     # Safe Asynchronous & Synchronous Shutdown

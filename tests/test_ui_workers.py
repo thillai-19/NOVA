@@ -249,3 +249,32 @@ def test_worker_request_shutdown(qapp, mock_pipeline, mock_repository):
 
     mock_pipeline.shutdown.assert_called_once()
     assert len(shutdown_events) == 1
+
+
+def test_worker_reset_database(qapp, mock_pipeline, mock_repository):
+    """Verifies that reset_database calls repository.reset_all_data and emits sig_database_reset."""
+    mock_repository.reset_all_data = MagicMock()
+    mock_repository.list_conversations.return_value = []
+    worker = PipelineWorker(pipeline=mock_pipeline, repository=mock_repository)
+
+    reset_results = []
+    worker.sig_database_reset.connect(lambda s: reset_results.append(s))
+
+    worker.reset_database()
+
+    mock_repository.reset_all_data.assert_called_once()
+    assert reset_results == [True]
+
+
+def test_worker_check_db_status(qapp, mock_pipeline, mock_repository):
+    """Verifies check_db_status queries conversations and active user name."""
+    mock_repository.list_conversations.return_value = [{"conversation_id": "c1"}]
+    mock_repository.get_user_name = MagicMock(return_value="Thillai")
+    worker = PipelineWorker(pipeline=mock_pipeline, repository=mock_repository)
+
+    statuses = []
+    worker.sig_db_status.connect(lambda has_data, name: statuses.append((has_data, name)))
+
+    worker.check_db_status()
+
+    assert statuses == [(True, "Thillai")]

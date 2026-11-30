@@ -15,6 +15,12 @@ STOP_WORDS = frozenset({
     "away", "leaving", "arriving", "still", "always", "never", "really", "very"
 })
 
+NON_NAME_WORDS = frozenset({
+    "hi", "hello", "hey", "test", "testing", "yes", "no", "yeah", "yep", "nope",
+    "bye", "goodbye", "thanks", "thank", "help", "nova", "stop", "cancel", "what",
+    "why", "how", "when", "who", "where", "please", "sure", "ok", "okay"
+})
+
 
 def has_explicit_memory_request(text: str) -> bool:
     """Check whether the user message contains an explicit request to remember or save information."""
@@ -50,14 +56,20 @@ def extract_memories_from_text(text: str) -> list[tuple[str, str, int]]:
 
     # 1. User Name / Identity
     name_patterns = [
-        r"\b(?:my name is|call me)\s+([A-Za-z]+)",
+        r"\b(?:my name is|call me|you can call me)\s+([A-Za-z]+)",
+        r"\b(?:it's|it is|this is)\s+([A-Za-z]+)(?:\s*[,.]|\s*$)",
         r"\b(?:i am|i'm|\bim\b)\s+([A-Za-z]+)(?:\s*[,.]|\s+and|\s+i\s+study|\s+studying|\s*$)",
+        r"^(?:[A-Za-z\s]+name is\s+)?([A-Za-z]{2,25})\s*[.!?]?$",
     ]
     for pattern in name_patterns:
         match = re.search(pattern, cleaned, re.IGNORECASE)
         if match:
             candidate = match.group(1).strip()
-            if candidate.lower() not in STOP_WORDS and len(candidate) > 1:
+            if (
+                candidate.lower() not in STOP_WORDS
+                and candidate.lower() not in NON_NAME_WORDS
+                and len(candidate) > 1
+            ):
                 # Recognize canonical spelling variants for Thillai / Tilay
                 if candidate.lower() in ("tilay", "thillai"):
                     display_name = "Thillai (Tilay)"
