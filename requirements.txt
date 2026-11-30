@@ -7,3 +7,4 @@ ollama
 pytest
 huggingface_hub
 jiwer
+ptts>=0.8.0

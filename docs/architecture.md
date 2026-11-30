@@ -123,7 +123,7 @@ NOVA/
 │
 ├── tests/
 ├── assets/
-├── experiments/
+├── data/
 │
 ├── requirements.txt
 ├── README.md
@@ -136,11 +136,11 @@ NOVA/
 - `core/` — Conversation management and application logic.
 - `llm/` — LLM integration and provider handling.
 - `stt/` — Speech recognition.
-- `tts/` — Speech generation (Qwen3-TTS on MLX via isolated daemon IPC).
+- `tts/` — Speech generation (Native macOS synthesis or Qwen3-TTS via isolated daemon).
 - `ui/` — Desktop application interface.
 - `tests/` — Automated tests.
 - `assets/` — Application resources (including voice references).
-- `experiments/` — Experimental code and prototypes.
+- `data/` — Persistent SQLite database and recorded/generated audio storage.
 
 ### TTS Engine Architecture (Phase 6)
 
@@ -149,7 +149,7 @@ To protect the main NOVA application environment from library incompatibilities:
 1. **Isolated Runtime (`.venv-tts`):** MLX, `mlx-lm`, and `qwen-tts` run in a dedicated virtualenv. The main environment (`.venv`) remains free of MLX dependencies.
 2. **Persistent Worker Daemon (`worker.py`):** Spun up on demand and kept warm in `.venv-tts`. Communicates over a robust line-buffered JSON-lines protocol using duplicated file descriptors (protecting IPC from third-party stdout logs).
 3. **Client Abstraction Layer (`client.py`):** `Qwen3TTSClient` conforms to the `TTSEngine` protocol. Handles process lifecycle, command serialization, prompt embedding caching, and crash recovery.
-4. **Voice Cloning & Playback:** Caches speaker embeddings and reference codebooks from reference recordings (e.g., `experiments/test_audio.wav`). Synthesizes 24kHz float32 audio via autoregressive sampling (`do_sample=True`) and plays generated speech seamlessly through `AudioPlayer`.
+4. **Voice References & Playback:** Caches speaker embeddings and reference codebooks from reference recordings (e.g., `assets/voice_reference.wav`). Synthesizes 24kHz audio and plays generated speech seamlessly through `AudioPlayer`.
 
 ### Sequential Voice Pipeline Orchestration (Phase 7)
 

@@ -14,6 +14,7 @@ import shutil
 import threading
 import time
 import uuid
+import numpy as np
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -25,7 +26,7 @@ from nova.core.config import settings
 from nova.llm.conversation import ConversationManager
 from nova.stt.transcriber import SpeechToText
 from nova.tts.client import Qwen3TTSClient
-from nova.tts.models import VoiceReference
+from nova.tts.models import VoiceReference, TTSEngine
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +84,7 @@ class VoicePipeline:
         validator: Optional[AudioValidator] = None,
         stt: Optional[SpeechToText] = None,
         conversation_manager: Optional[ConversationManager] = None,
-        tts: Optional[Qwen3TTSClient] = None,
+        tts: Optional[TTSEngine] = None,
         player: Optional[AudioPlayer] = None,
         audio_dir: Optional[str | Path] = None,
         state_callback: Optional[Callable[[PipelineState], None]] = None,
@@ -195,10 +196,18 @@ class VoicePipeline:
         stt = SpeechToText()
         player = AudioPlayer()
 
-        # 5. Fast Native TTS Engine (Zero cloning complexity, ~0.5s synthesis)
+        # 5. TTS Engine Selection: phonon (default), native, or legacy Qwen3
         target_audio_dir = audio_dir or getattr(settings, "audio_dir", "data/audio")
-        tts_engine_type = getattr(settings, "tts_engine", "native")
-        if tts_engine_type == "native":
+        tts_engine_type = getattr(settings, "tts_engine", "phonon")
+        if tts_engine_type == "phonon":
+            from nova.tts.phonon_client import PhononTTSClient
+            tts = PhononTTSClient(
+                model_name=getattr(settings, "phonon_model_name", "gradium/phonon-31m-en"),
+                device=getattr(settings, "phonon_device", "auto"),
+                voice=getattr(settings, "phonon_voice", None),
+                output_dir=target_audio_dir,
+            )
+        elif tts_engine_type == "native":
             from nova.tts.native_client import NativeTTSClient
             tts = NativeTTSClient(
                 voice_name=getattr(settings, "tts_voice_name", "Samantha"),
@@ -371,34 +380,74 @@ class VoicePipeline:
 
             stamp = int(time.time() * 1000)
             gen_file = self.audio_dir / f"nova_{stamp}_{uuid.uuid4().hex[:6]}.wav"
-            tts_result = self.tts.generate(
-                text=assistant_text,
-                output_path=str(gen_file),
+
+            from nova.tts.phonon_client import PhononTTSClient
+
+            is_streaming = (
+                (isinstance(self.tts, PhononTTSClient) or getattr(self.tts, "__class__", None).__name__ == "PhononTTSClient")
+                and getattr(settings, "phonon_streaming", True)
             )
-            gen_path = tts_result.audio_path
-            timing.tts_duration = time.perf_counter() - t_tts
-            logger.info(f"TTS synthesis successful ({timing.tts_duration:.2f}s, Audio: {tts_result.duration:.2f}s)")
 
-            # -------------------------------------------------------------
-            # Stage 5: Audio Playback & Assistant Message Display
-            # -------------------------------------------------------------
-            self._set_state(PipelineState.PLAYING, state_callback)
-            logger.info(f"Pipeline Stage: PLAYING audio via AudioPlayer ({gen_path})...")
+            if is_streaming:
+                self._set_state(PipelineState.PLAYING, state_callback)
+                logger.info("Pipeline Stage: PLAYING streaming audio via AudioPlayer...")
 
-            # Assistant text bubble appears in UI exactly when speech begins
-            cb_asst = on_assistant_text or self.on_assistant_text
-            if cb_asst:
-                try:
-                    cb_asst(assistant_text)
-                except Exception as e:
-                    logger.debug(f"on_assistant_text callback error: {e}")
+                cb_asst = on_assistant_text or self.on_assistant_text
+                if cb_asst:
+                    try:
+                        cb_asst(assistant_text)
+                    except Exception as e:
+                        logger.debug(f"on_assistant_text callback error: {e}")
 
-            t_play = time.perf_counter()
-            success, play_err = self.player.play(gen_path)
-            timing.playback_duration = time.perf_counter() - t_play
+                collected_chunks = []
 
-            if not success:
-                raise RuntimeError(f"Audio playback failed: {play_err}")
+                def _recording_chunk_gen():
+                    for chunk in self.tts.stream_chunks(assistant_text):
+                        collected_chunks.append(chunk)
+                        yield chunk
+
+                t_play = time.perf_counter()
+                success, play_err = self.player.play_stream(
+                    _recording_chunk_gen(),
+                    sample_rate=getattr(self.tts, "sample_rate", 24000),
+                )
+                timing.playback_duration = time.perf_counter() - t_play
+                timing.tts_duration = time.perf_counter() - t_tts
+
+                if not success:
+                    raise RuntimeError(f"Streaming audio playback failed: {play_err}")
+
+                if collected_chunks:
+                    import soundfile as sf
+                    full_audio = np.concatenate(collected_chunks, axis=0)
+                    sf.write(str(gen_file), full_audio, getattr(self.tts, "sample_rate", 24000))
+                gen_path = str(gen_file)
+            else:
+                tts_result = self.tts.generate(
+                    text=assistant_text,
+                    output_path=str(gen_file),
+                )
+                gen_path = tts_result.audio_path
+                timing.tts_duration = time.perf_counter() - t_tts
+                logger.info(f"TTS synthesis successful ({timing.tts_duration:.2f}s, Audio: {tts_result.duration:.2f}s)")
+
+                # Stage 5: Audio Playback & Assistant Message Display
+                self._set_state(PipelineState.PLAYING, state_callback)
+                logger.info(f"Pipeline Stage: PLAYING audio via AudioPlayer ({gen_path})...")
+
+                cb_asst = on_assistant_text or self.on_assistant_text
+                if cb_asst:
+                    try:
+                        cb_asst(assistant_text)
+                    except Exception as e:
+                        logger.debug(f"on_assistant_text callback error: {e}")
+
+                t_play = time.perf_counter()
+                success, play_err = self.player.play(gen_path)
+                timing.playback_duration = time.perf_counter() - t_play
+
+                if not success:
+                    raise RuntimeError(f"Audio playback failed: {play_err}")
 
             # -------------------------------------------------------------
             # Pipeline Success Completion
@@ -520,32 +569,74 @@ class VoicePipeline:
             if self.tts is not None:
                 stamp = int(time.time() * 1000)
                 gen_file = self.audio_dir / f"nova_{stamp}_{uuid.uuid4().hex[:6]}.wav"
-                tts_result = self.tts.generate(
-                    text=assistant_text,
-                    output_path=str(gen_file),
+
+                from nova.tts.phonon_client import PhononTTSClient
+
+                is_streaming = (
+                    (isinstance(self.tts, PhononTTSClient) or getattr(self.tts, "__class__", None).__name__ == "PhononTTSClient")
+                    and getattr(settings, "phonon_streaming", True)
                 )
-                gen_path = tts_result.audio_path
-                timing.tts_duration = time.perf_counter() - t_tts
-                logger.info(f"TTS synthesis successful ({timing.tts_duration:.2f}s, Audio: {tts_result.duration:.2f}s)")
 
-                # Stage: Audio Playback & Assistant Message Display
-                self._set_state(PipelineState.PLAYING, state_callback)
-                logger.info(f"Pipeline Stage: PLAYING audio via AudioPlayer ({gen_path})...")
+                if is_streaming:
+                    self._set_state(PipelineState.PLAYING, state_callback)
+                    logger.info("Pipeline Stage: PLAYING streaming audio via AudioPlayer...")
 
-                # Assistant text bubble appears in UI exactly when speech begins
-                cb_asst = on_assistant_text or self.on_assistant_text
-                if cb_asst:
-                    try:
-                        cb_asst(assistant_text)
-                    except Exception as e:
-                        logger.debug(f"on_assistant_text callback error: {e}")
+                    cb_asst = on_assistant_text or self.on_assistant_text
+                    if cb_asst:
+                        try:
+                            cb_asst(assistant_text)
+                        except Exception as e:
+                            logger.debug(f"on_assistant_text callback error: {e}")
 
-                t_play = time.perf_counter()
-                success, play_err = self.player.play(gen_path)
-                timing.playback_duration = time.perf_counter() - t_play
+                    collected_chunks = []
 
-                if not success:
-                    raise RuntimeError(f"Audio playback failed: {play_err}")
+                    def _recording_chunk_gen():
+                        for chunk in self.tts.stream_chunks(assistant_text):
+                            collected_chunks.append(chunk)
+                            yield chunk
+
+                    t_play = time.perf_counter()
+                    success, play_err = self.player.play_stream(
+                        _recording_chunk_gen(),
+                        sample_rate=getattr(self.tts, "sample_rate", 24000),
+                    )
+                    timing.playback_duration = time.perf_counter() - t_play
+                    timing.tts_duration = time.perf_counter() - t_tts
+
+                    if not success:
+                        raise RuntimeError(f"Streaming audio playback failed: {play_err}")
+
+                    if collected_chunks:
+                        import soundfile as sf
+                        full_audio = np.concatenate(collected_chunks, axis=0)
+                        sf.write(str(gen_file), full_audio, getattr(self.tts, "sample_rate", 24000))
+                    gen_path = str(gen_file)
+                else:
+                    tts_result = self.tts.generate(
+                        text=assistant_text,
+                        output_path=str(gen_file),
+                    )
+                    gen_path = tts_result.audio_path
+                    timing.tts_duration = time.perf_counter() - t_tts
+                    logger.info(f"TTS synthesis successful ({timing.tts_duration:.2f}s, Audio: {tts_result.duration:.2f}s)")
+
+                    # Stage 5: Audio Playback & Assistant Message Display
+                    self._set_state(PipelineState.PLAYING, state_callback)
+                    logger.info(f"Pipeline Stage: PLAYING audio via AudioPlayer ({gen_path})...")
+
+                    cb_asst = on_assistant_text or self.on_assistant_text
+                    if cb_asst:
+                        try:
+                            cb_asst(assistant_text)
+                        except Exception as e:
+                            logger.debug(f"on_assistant_text callback error: {e}")
+
+                    t_play = time.perf_counter()
+                    success, play_err = self.player.play(gen_path)
+                    timing.playback_duration = time.perf_counter() - t_play
+
+                    if not success:
+                        raise RuntimeError(f"Audio playback failed: {play_err}")
             else:
                 # No TTS configured: display text immediately
                 cb_asst = on_assistant_text or self.on_assistant_text

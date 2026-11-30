@@ -44,7 +44,15 @@ dist/
 *.onnx
 *.safetensors
 datasets/
-data/
+data/*
+!data/.gitkeep
+!data/audio/
+!data/audio/.gitkeep
 .cache/
 ggml-small.en.bin
 Qwen3-TTS-MLX
+
+#database
+*.db
+*.db-shm
+*.db-wal

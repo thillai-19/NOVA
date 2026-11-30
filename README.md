@@ -25,7 +25,7 @@ NOVA executes a sequential interaction pipeline that coordinates specialized loc
                                                     │    (Assistant Text)
                                                     ▼          │
                                              Progressive UI    ▼
-                                             (Message Bubbles) Qwen3-TTS (MLX)
+                                             (Message Bubbles) Fast Native TTS
                                                                │ (24kHz Audio)
                                                                ▼
                                                           Audio Playback
@@ -36,9 +36,8 @@ NOVA executes a sequential interaction pipeline that coordinates specialized loc
 2. **Speech-to-Text (STT):** Transcribes audio using local Whisper (`ggml-small.en`).
 3. **Intent Classification & Retrieval:** Classifies query intent (broad personal recall, category-specific, or targeted) and retrieves memories from SQLite using Reciprocal Rank Fusion (RRF) across BM25 keyword matching (FTS5) and dense semantic embeddings (`nomic-embed-text`).
 4. **LLM Generation:** Sends structured context with injected long-term memory to local Ollama running `qwen3:8b`.
-5. **Progressive UI Delivery:** Renders the user message immediately after transcription and the assistant message immediately after LLM response generation.
-6. **Speech Synthesis (TTS):** Generates natural 24kHz speech using `Qwen3-TTS-12Hz-1.7B-Base` on Apple Silicon MLX, using zero-shot cloning from a reference voice sample.
-7. **Audio Playback:** Plays generated audio through `sounddevice` with graceful device error recovery.
+5. **Speech Synthesis (TTS):** Rapidly synthesizes natural 24kHz speech using local macOS system synthesis in 1–2 seconds with zero model/GPU overhead.
+6. **Synchronized Playback & UI Delivery:** Renders the assistant message in the chat view at the exact moment speech playback begins through `sounddevice`.
 
 ---
 
@@ -51,7 +50,7 @@ NOVA executes a sequential interaction pipeline that coordinates specialized loc
 | **Desktop UI** | PySide6 (Qt for Python) | Native desktop performance, custom dark-themed QSS interface, and clean asynchronous signal/slot threading. |
 | **LLM Inference** | Ollama (`qwen3:8b`) | Fast, local GGUF inference with structured prompt handling and zero cloud dependency. |
 | **Speech-to-Text** | Whisper CLI (`small.en`) | Accurate, robust offline English speech recognition with sub-second processing for typical conversational turns. |
-| **Text-to-Speech** | Qwen3-TTS (1.7B Base) via MLX | High-fidelity 24kHz autoregressive speech synthesis with instant zero-shot voice cloning from a short reference audio sample. |
+| **Text-to-Speech** | Native macOS Speech Synthesizer (`say` + `afconvert`) | Sub-second local speech synthesis (1-2s total) producing clean 24kHz WAV audio with natural system voices (e.g. Samantha) and zero GPU/model memory overhead. (Qwen3-TTS engine remains optionally available via `NOVA_TTS_ENGINE=qwen3`). |
 | **TTS Isolation** | Dedicated Virtualenv (`.venv-tts`) | Runs MLX and Qwen3-TTS in an isolated environment to prevent dependency conflicts with the main application; communicates via a line-buffered JSON-lines IPC protocol. |
 | **Memory Storage** | SQLite + FTS5 | Lightweight, embedded ACID persistence for conversations, entity memories, and full-text keyword indexing. |
 | **Vector Retrieval** | `nomic-embed-text` (768-d) | Local embedding model queried through Ollama, combined with BM25 keyword search via Reciprocal Rank Fusion (RRF). |
@@ -79,7 +78,7 @@ NOVA/
 │   └── ui/                       # PySide6 desktop application, components, and dark theme
 ├── tests/                        # Automated unit, integration, and worker test suites
 ├── assets/                       # Audio references and static resources
-└── experiments/                  # Standalone verification and diagnostic scripts
+└── data/                         # Persistent SQLite database and audio storage
 ```
 
 ---
