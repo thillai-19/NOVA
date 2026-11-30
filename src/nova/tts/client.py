@@ -45,7 +45,7 @@ class Qwen3TTSClient(TTSEngine):
         self.model_name = model_name
         self.default_voice = default_voice
         self.worker_timeout = worker_timeout
-        self.output_dir = Path(output_dir or (project_root / "experiments" / "tts_output"))
+        self.output_dir = Path(output_dir or (project_root / "data" / "audio"))
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
         self._process: Optional[subprocess.Popen] = None

@@ -8,6 +8,10 @@ from .models import (
     VoiceReference,
     TTSStatus,
 )
+from .native_client import (
+    NativeTTSClient,
+    clean_text_for_speech,
+)
 from .client import (
     Qwen3TTSClient,
     TTSClientError,
@@ -18,6 +22,8 @@ __all__ = [
     "TTSResult",
     "VoiceReference",
     "TTSStatus",
+    "NativeTTSClient",
+    "clean_text_for_speech",
     "Qwen3TTSClient",
     "TTSClientError",
 ]
