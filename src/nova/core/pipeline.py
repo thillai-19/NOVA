@@ -102,7 +102,7 @@ class VoicePipeline:
         self.tts = tts
         self.player = player or AudioPlayer()
 
-        self.audio_dir = Path(audio_dir) if audio_dir else Path("experiments/pipeline_audio")
+        self.audio_dir = Path(audio_dir) if audio_dir else Path(getattr(settings, "audio_dir", "data/audio"))
         self.audio_dir.mkdir(parents=True, exist_ok=True)
 
         self.state_callback = state_callback
@@ -151,7 +151,7 @@ class VoicePipeline:
         from nova.storage.repository import ConversationRepository
 
         # 1. Database & storage
-        db_target = Path(db_path) if db_path else Path("experiments/pipeline_test.db")
+        db_target = Path(db_path) if db_path else Path(getattr(settings, "db_path", "data/nova.db"))
         db_target.parent.mkdir(parents=True, exist_ok=True)
         db = DatabaseManager(db_target)
         repo = ConversationRepository(db)
@@ -195,28 +195,40 @@ class VoicePipeline:
         stt = SpeechToText()
         player = AudioPlayer()
 
-        # 5. TTS Client with reference voice
-        ref_audio = voice_audio_path or settings.tts_voice_audio_path
-        if not Path(ref_audio).is_file() and Path("experiments/test_audio.wav").is_file():
-            ref_audio = "experiments/test_audio.wav"
-
-        ref_text = voice_transcript or settings.tts_voice_transcript
-        if not ref_text and ref_audio == "experiments/test_audio.wav":
-            ref_text = "Tell me everything that you remember about me."
-
-        default_voice = None
-        if Path(ref_audio).is_file():
-            default_voice = VoiceReference(
-                audio_path=str(Path(ref_audio).resolve()),
-                transcript=ref_text,
+        # 5. Fast Native TTS Engine (Zero cloning complexity, ~0.5s synthesis)
+        target_audio_dir = audio_dir or getattr(settings, "audio_dir", "data/audio")
+        tts_engine_type = getattr(settings, "tts_engine", "native")
+        if tts_engine_type == "native":
+            from nova.tts.native_client import NativeTTSClient
+            tts = NativeTTSClient(
+                voice_name=getattr(settings, "tts_voice_name", "Samantha"),
+                rate=getattr(settings, "tts_rate", 165),
+                output_dir=target_audio_dir,
             )
+        else:
+            from nova.tts.client import Qwen3TTSClient
+            from nova.tts.models import VoiceReference
+            ref_audio = voice_audio_path or settings.tts_voice_audio_path
+            if not Path(ref_audio).is_file() and Path("assets/voice_reference.wav").is_file():
+                ref_audio = "assets/voice_reference.wav"
 
-        tts = Qwen3TTSClient(
-            model_name=settings.tts_model_name,
-            venv_python_path=settings.tts_python_path,
-            default_voice=default_voice,
-            worker_timeout=settings.tts_timeout,
-        )
+            ref_text = voice_transcript or settings.tts_voice_transcript
+            if not ref_text and ref_audio == "assets/voice_reference.wav":
+                ref_text = "Tell me everything that you remember about me."
+
+            default_voice = None
+            if Path(ref_audio).is_file():
+                default_voice = VoiceReference(
+                    audio_path=str(Path(ref_audio).resolve()),
+                    transcript=ref_text,
+                )
+
+            tts = Qwen3TTSClient(
+                model_name=settings.tts_model_name,
+                venv_python_path=settings.tts_python_path,
+                default_voice=default_voice,
+                worker_timeout=settings.tts_timeout,
+            )
 
         return cls(
             recorder=recorder,
@@ -347,19 +359,11 @@ class VoicePipeline:
 
             logger.info(f"LLM generation successful ({timing.llm_duration:.2f}s): '{assistant_text[:60]}...'")
 
-            # Progressive assistant text milestone (displayed before speech generation)
-            cb_asst = on_assistant_text or self.on_assistant_text
-            if cb_asst:
-                try:
-                    cb_asst(assistant_text)
-                except Exception as e:
-                    logger.debug(f"on_assistant_text callback error: {e}")
-
             # -------------------------------------------------------------
             # Stage 4: Text-to-Speech Generation
             # -------------------------------------------------------------
             self._set_state(PipelineState.GENERATING_SPEECH, state_callback)
-            logger.info("Pipeline Stage: GENERATING_SPEECH with Qwen3-TTS...")
+            logger.info("Pipeline Stage: GENERATING_SPEECH...")
             t_tts = time.perf_counter()
 
             if self.tts is None:
@@ -376,12 +380,20 @@ class VoicePipeline:
             logger.info(f"TTS synthesis successful ({timing.tts_duration:.2f}s, Audio: {tts_result.duration:.2f}s)")
 
             # -------------------------------------------------------------
-            # Stage 5: Audio Playback
+            # Stage 5: Audio Playback & Assistant Message Display
             # -------------------------------------------------------------
             self._set_state(PipelineState.PLAYING, state_callback)
             logger.info(f"Pipeline Stage: PLAYING audio via AudioPlayer ({gen_path})...")
-            t_play = time.perf_counter()
 
+            # Assistant text bubble appears in UI exactly when speech begins
+            cb_asst = on_assistant_text or self.on_assistant_text
+            if cb_asst:
+                try:
+                    cb_asst(assistant_text)
+                except Exception as e:
+                    logger.debug(f"on_assistant_text callback error: {e}")
+
+            t_play = time.perf_counter()
             success, play_err = self.player.play(gen_path)
             timing.playback_duration = time.perf_counter() - t_play
 
@@ -500,17 +512,9 @@ class VoicePipeline:
 
             logger.info(f"LLM generation successful ({timing.llm_duration:.2f}s): '{assistant_text[:60]}...'")
 
-            # Progressive assistant text milestone (displayed before speech generation)
-            cb_asst = on_assistant_text or self.on_assistant_text
-            if cb_asst:
-                try:
-                    cb_asst(assistant_text)
-                except Exception as e:
-                    logger.debug(f"on_assistant_text callback error: {e}")
-
             # Stage: Text-to-Speech Generation
             self._set_state(PipelineState.GENERATING_SPEECH, state_callback)
-            logger.info("Pipeline Stage: GENERATING_SPEECH with Qwen3-TTS...")
+            logger.info("Pipeline Stage: GENERATING_SPEECH...")
             t_tts = time.perf_counter()
 
             if self.tts is not None:
@@ -524,16 +528,32 @@ class VoicePipeline:
                 timing.tts_duration = time.perf_counter() - t_tts
                 logger.info(f"TTS synthesis successful ({timing.tts_duration:.2f}s, Audio: {tts_result.duration:.2f}s)")
 
-                # Stage: Audio Playback
+                # Stage: Audio Playback & Assistant Message Display
                 self._set_state(PipelineState.PLAYING, state_callback)
                 logger.info(f"Pipeline Stage: PLAYING audio via AudioPlayer ({gen_path})...")
-                t_play = time.perf_counter()
 
+                # Assistant text bubble appears in UI exactly when speech begins
+                cb_asst = on_assistant_text or self.on_assistant_text
+                if cb_asst:
+                    try:
+                        cb_asst(assistant_text)
+                    except Exception as e:
+                        logger.debug(f"on_assistant_text callback error: {e}")
+
+                t_play = time.perf_counter()
                 success, play_err = self.player.play(gen_path)
                 timing.playback_duration = time.perf_counter() - t_play
 
                 if not success:
                     raise RuntimeError(f"Audio playback failed: {play_err}")
+            else:
+                # No TTS configured: display text immediately
+                cb_asst = on_assistant_text or self.on_assistant_text
+                if cb_asst:
+                    try:
+                        cb_asst(assistant_text)
+                    except Exception as e:
+                        logger.debug(f"on_assistant_text callback error: {e}")
 
             # Pipeline Success Completion
             timing.total_duration = time.perf_counter() - t_start
