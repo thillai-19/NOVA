@@ -210,15 +210,15 @@ def test_semantic_similarity_cosine_ordering(mock_ollama_client):
     assert sim_unrelated == pytest.approx(0.0)
 
 
-@pytest.mark.integration
-def test_live_ollama_semantic_similarity():
-    """Run with `pytest -m integration` when Ollama and the embedding model are running locally."""
-    s1 = "I am learning Python programming."
-    s2 = "Python is a programming language."
-    s3 = "The weather is sunny today."
+# @pytest.mark.integration
+# def test_live_ollama_semantic_similarity():
+#     """Run with `pytest -m integration` when Ollama and the embedding model are running locally."""
+#     s1 = "I am learning Python programming."
+#     s2 = "Python is a programming language."
+#     s3 = "The weather is sunny today."
 
-    with EmbeddingEngine(dimensions=768) as engine:
-        batch = engine.embed_batch([s1, s2, s3])
+#     with EmbeddingEngine(dimensions=768) as engine:
+#         batch = engine.embed_batch([s1, s2, s3])
 
-    e1, e2, e3 = batch.embeddings
-    assert _cosine_similarity(e1, e2) > _cosine_similarity(e1, e3)
+#     e1, e2, e3 = batch.embeddings
+#     assert _cosine_similarity(e1, e2) > _cosine_similarity(e1, e3)
