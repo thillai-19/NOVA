@@ -88,8 +88,8 @@ class InputBar(QFrame):
 
         if busy and is_recording:
             self.mic_button.setProperty("recording", True)
-            self.mic_button.setText("⏹ Listening...")
-            self.mic_button.setEnabled(False)
+            self.mic_button.setText("⏹ Stop")
+            self.mic_button.setEnabled(True)
         elif busy:
             self.mic_button.setProperty("recording", False)
             self.mic_button.setText("⏳ Processing...")

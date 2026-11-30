@@ -4,6 +4,8 @@ Communicates strictly via PySide6 signals and slots.
 """
 
 from typing import Any, Optional
+import time
+import uuid
 import logging
 from PySide6.QtCore import QObject, Signal, Slot
 
@@ -41,6 +43,7 @@ class PipelineWorker(QObject):
         self.pipeline = pipeline
         self.repository = repository
         self._is_shutting_down = False
+        self._active_voice_conv_id: Optional[str] = None
 
     @Slot()
     def initialize_backend(self) -> None:
@@ -64,6 +67,47 @@ class PipelineWorker(QObject):
         except Exception as e:
             logger.exception("Failed to initialize backend in PipelineWorker")
             self.sig_interaction_error.emit("INITIALIZATION", str(e))
+
+    @Slot(str)
+    def start_recording(self, conversation_id: Optional[str] = None) -> None:
+        """Starts live microphone audio recording stream."""
+        if self._is_shutting_down or self.pipeline is None:
+            self.sig_interaction_error.emit("RECORDING", "Pipeline is unavailable or shutting down.")
+            return
+
+        self._active_voice_conv_id = conversation_id
+        self.sig_state_changed.emit(PipelineState.RECORDING.value)
+        try:
+            self.pipeline.recorder.start_recording()
+        except Exception as e:
+            logger.exception("Failed to start voice recording")
+            self.sig_interaction_error.emit("RECORDING", str(e))
+            self.sig_state_changed.emit(PipelineState.FAILED.value)
+
+    @Slot()
+    def stop_recording(self) -> None:
+        """Stops live microphone recording and triggers full sequential voice pipeline."""
+        if self._is_shutting_down or self.pipeline is None:
+            return
+
+        try:
+            stamp = int(time.time() * 1000)
+            rec_file = self.pipeline.audio_dir / f"user_{stamp}_{uuid.uuid4().hex[:6]}.wav"
+            self.pipeline.recorder.stop_recording(output_path=str(rec_file))
+
+            cid = self._active_voice_conv_id
+            self._active_voice_conv_id = None
+
+            # Process the recorded audio through the voice pipeline
+            self.start_voice_interaction(
+                conversation_id=cid,
+                record_duration=0.0,
+                input_audio_path=str(rec_file),
+            )
+        except Exception as e:
+            logger.exception("Failed to stop voice recording and process audio")
+            self.sig_interaction_error.emit("RECORDING", str(e))
+            self.sig_state_changed.emit(PipelineState.FAILED.value)
 
     @Slot(str, float, str)
     def start_voice_interaction(
@@ -125,9 +169,6 @@ class PipelineWorker(QObject):
             self.sig_assistant_text_ready.emit(reply)
 
         try:
-            # User text is immediately available
-            self.sig_user_text_ready.emit(text)
-
             result = self.pipeline.run_text_interaction(
                 conversation_id=conversation_id,
                 text=text,
@@ -179,6 +220,26 @@ class PipelineWorker(QObject):
         except Exception as e:
             logger.exception(f"Error listing conversations: {e}")
             self.sig_conversations_listed.emit([])
+
+    @Slot(str)
+    def delete_conversation(self, conversation_id: str) -> None:
+        """Deletes conversation and its messages from database, then refreshes list."""
+        try:
+            repo = self.repository
+            if repo is None and self.pipeline and self.pipeline.conversation_manager:
+                repo = getattr(self.pipeline.conversation_manager, "repository", None)
+
+            if repo and conversation_id:
+                try:
+                    repo.delete_conversation(conversation_id)
+                    logger.info(f"Deleted conversation from repository: {conversation_id}")
+                except Exception as e:
+                    logger.warning(f"Error deleting conversation {conversation_id}: {e}")
+
+            self.list_conversations()
+        except Exception as e:
+            logger.exception(f"Error handling delete_conversation: {e}")
+            self.sig_interaction_error.emit("DELETE", str(e))
 
     @Slot()
     def request_shutdown(self) -> None:

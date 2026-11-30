@@ -19,7 +19,7 @@ STATE_METADATA = {
     PipelineState.RECORDING: ("● Listening to your voice...", "#ef4444"),
     PipelineState.TRANSCRIBING: ("● Transcribing speech with Whisper...", "#38bdf8"),
     PipelineState.THINKING: ("● NOVA is thinking...", "#a855f7"),
-    PipelineState.GENERATING_SPEECH: ("● Generating speech with Qwen3-TTS...", "#6366f1"),
+    PipelineState.GENERATING_SPEECH: ("● NOVA is thinking...", "#a855f7"),
     PipelineState.PLAYING: ("● Speaking...", "#06b6d4"),
     PipelineState.COMPLETED: ("● Ready", "#10b981"),
     PipelineState.FAILED: ("● System Error", "#f43f5e"),

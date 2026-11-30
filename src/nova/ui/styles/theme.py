@@ -49,6 +49,25 @@ QPushButton#HeaderButton:pressed {
     background-color: #1e293b;
 }
 
+QPushButton#HeaderDeleteButton {
+    background-color: #1e293b;
+    color: #f87171;
+    border: 1px solid #7f1d1d;
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-weight: 500;
+}
+
+QPushButton#HeaderDeleteButton:hover {
+    background-color: #7f1d1d;
+    color: #fef2f2;
+    border-color: #ef4444;
+}
+
+QPushButton#HeaderDeleteButton:pressed {
+    background-color: #450a0a;
+}
+
 QComboBox#SessionSelector {
     background-color: #1e293b;
     color: #f8fafc;

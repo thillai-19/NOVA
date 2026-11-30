@@ -35,9 +35,12 @@ class MainWindow(QMainWindow):
     # Internal signals to trigger worker slots safely across threads
     _sig_worker_init = Signal()
     _sig_start_voice = Signal(str, float, str)
+    _sig_start_recording = Signal(str)
+    _sig_stop_recording = Signal()
     _sig_start_text = Signal(str, str)
     _sig_load_history = Signal(str)
     _sig_list_conversations = Signal()
+    _sig_delete_conversation = Signal(str)
     _sig_request_shutdown = Signal()
 
     def __init__(
@@ -53,6 +56,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(600, 500)
 
         self.current_conversation_id: Optional[str] = None
+        self._is_recording = False
         self._is_closing = False
         self._is_shutdown_done = False
 
@@ -109,6 +113,12 @@ class MainWindow(QMainWindow):
         self.new_chat_btn.clicked.connect(self._on_new_chat)
         header_layout.addWidget(self.new_chat_btn)
 
+        # Delete conversation button
+        self.delete_chat_btn = QPushButton("🗑 Delete Chat")
+        self.delete_chat_btn.setObjectName("HeaderDeleteButton")
+        self.delete_chat_btn.clicked.connect(self._on_delete_chat)
+        header_layout.addWidget(self.delete_chat_btn)
+
         main_layout.addWidget(header)
 
         # 2. Chat View (Conversation Container)
@@ -131,9 +141,12 @@ class MainWindow(QMainWindow):
         # Main -> Worker triggers
         self._sig_worker_init.connect(self.worker.initialize_backend)
         self._sig_start_voice.connect(self.worker.start_voice_interaction)
+        self._sig_start_recording.connect(self.worker.start_recording)
+        self._sig_stop_recording.connect(self.worker.stop_recording)
         self._sig_start_text.connect(self.worker.start_text_interaction)
         self._sig_load_history.connect(self.worker.load_history)
         self._sig_list_conversations.connect(self.worker.list_conversations)
+        self._sig_delete_conversation.connect(self.worker.delete_conversation)
         self._sig_request_shutdown.connect(self.worker.request_shutdown)
 
         # Worker -> Main responses (Queued)
@@ -159,6 +172,30 @@ class MainWindow(QMainWindow):
         self.session_selector.setPlaceholderText("New Conversation")
         self.session_selector.blockSignals(False)
 
+    def _on_delete_chat(self) -> None:
+        if not self.current_conversation_id:
+            self.chat_view.clear_messages()
+            self.status_bar.set_state(PipelineState.IDLE)
+            return
+
+        confirm = QMessageBox.question(
+            self,
+            "Delete Conversation",
+            "Are you sure you want to permanently delete this chat and its history?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirm == QMessageBox.StandardButton.Yes:
+            cid_to_delete = self.current_conversation_id
+            self.current_conversation_id = None
+            self.chat_view.clear_messages()
+            self.status_bar.set_state(PipelineState.IDLE, "Conversation deleted.")
+            self.session_selector.blockSignals(True)
+            self.session_selector.setCurrentIndex(-1)
+            self.session_selector.setPlaceholderText("New Conversation")
+            self.session_selector.blockSignals(False)
+            self._sig_delete_conversation.emit(cid_to_delete)
+
     def _on_session_changed(self, index: int) -> None:
         if index < 0:
             return
@@ -175,8 +212,18 @@ class MainWindow(QMainWindow):
         self._sig_start_text.emit(self.current_conversation_id or "", text)
 
     def _on_mic_clicked(self) -> None:
-        self.input_bar.set_busy(True, is_recording=True)
-        self._sig_start_voice.emit(self.current_conversation_id or "", 7.0, "")
+        if not self._is_recording:
+            # First click: Start recording stream
+            self._is_recording = True
+            self.input_bar.set_busy(True, is_recording=True)
+            self.status_bar.set_state(PipelineState.RECORDING, "Click Stop when finished speaking")
+            self._sig_start_recording.emit(self.current_conversation_id or "")
+        else:
+            # Second click: Stop recording and trigger pipeline
+            self._is_recording = False
+            self.input_bar.set_busy(True, is_recording=False)
+            self.status_bar.set_state(PipelineState.TRANSCRIBING, "Processing your voice...")
+            self._sig_stop_recording.emit()
 
     # -------------------------------------------------------------
     # Worker Milestone & Progress Slots (Main Thread)
@@ -185,12 +232,21 @@ class MainWindow(QMainWindow):
     def _on_state_changed(self, state_str: str) -> None:
         self.status_bar.set_state(state_str)
         is_rec = state_str == PipelineState.RECORDING.value
+        if is_rec:
+            self._is_recording = True
+        elif state_str in (
+            PipelineState.IDLE.value,
+            PipelineState.COMPLETED.value,
+            PipelineState.FAILED.value,
+        ):
+            self._is_recording = False
+
         is_busy = state_str not in (
             PipelineState.IDLE.value,
             PipelineState.COMPLETED.value,
             PipelineState.FAILED.value,
         )
-        self.input_bar.set_busy(is_busy, is_recording=is_rec)
+        self.input_bar.set_busy(is_busy, is_recording=self._is_recording)
 
     @Slot(str)
     def _on_user_text(self, text: str) -> None:
@@ -207,6 +263,7 @@ class MainWindow(QMainWindow):
         if result and result.conversation_id:
             self.current_conversation_id = result.conversation_id
 
+        self._is_recording = False
         self.input_bar.set_busy(False)
         self.status_bar.set_state(PipelineState.IDLE)
         # Refresh session dropdown
@@ -215,6 +272,7 @@ class MainWindow(QMainWindow):
     @Slot(str, str)
     def _on_interaction_error(self, stage: str, error_msg: str) -> None:
         logger.error(f"Interaction error in stage {stage}: {error_msg}")
+        self._is_recording = False
         self.status_bar.set_state(PipelineState.FAILED, error_msg)
         self.input_bar.set_busy(False)
 
