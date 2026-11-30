@@ -15,10 +15,6 @@ from .native_client import (
 from .phonon_client import (
     PhononTTSClient,
 )
-from .client import (
-    Qwen3TTSClient,
-    TTSClientError,
-)
 
 __all__ = [
     "TTSEngine",
@@ -28,6 +24,4 @@ __all__ = [
     "NativeTTSClient",
     "clean_text_for_speech",
     "PhononTTSClient",
-    "Qwen3TTSClient",
-    "TTSClientError",
 ]

@@ -136,20 +136,19 @@ NOVA/
 - `core/` — Conversation management and application logic.
 - `llm/` — LLM integration and provider handling.
 - `stt/` — Speech recognition.
-- `tts/` — Speech generation (Native macOS synthesis or Qwen3-TTS via isolated daemon).
+- `tts/` — Speech generation (Gradium Phonon TTS runtime or Native macOS fallback).
 - `ui/` — Desktop application interface.
 - `tests/` — Automated tests.
-- `assets/` — Application resources (including voice references).
+- `assets/` — Application resources.
 - `data/` — Persistent SQLite database and recorded/generated audio storage.
 
-### TTS Engine Architecture (Phase 6)
+### TTS Engine Architecture (Phase 6 / Phonon Migration)
 
-NOVA uses `Qwen/Qwen3-TTS-12Hz-1.7B-Base` running on Apple Silicon via MLX (`Qwen3-TTS-MLX`).
-To protect the main NOVA application environment from library incompatibilities:
-1. **Isolated Runtime (`.venv-tts`):** MLX, `mlx-lm`, and `qwen-tts` run in a dedicated virtualenv. The main environment (`.venv`) remains free of MLX dependencies.
-2. **Persistent Worker Daemon (`worker.py`):** Spun up on demand and kept warm in `.venv-tts`. Communicates over a robust line-buffered JSON-lines protocol using duplicated file descriptors (protecting IPC from third-party stdout logs).
-3. **Client Abstraction Layer (`client.py`):** `Qwen3TTSClient` conforms to the `TTSEngine` protocol. Handles process lifecycle, command serialization, prompt embedding caching, and crash recovery.
-4. **Voice References & Playback:** Caches speaker embeddings and reference codebooks from reference recordings (e.g., `assets/voice_reference.wav`). Synthesizes 24kHz audio and plays generated speech seamlessly through `AudioPlayer`.
+NOVA uses **Gradium Phonon TTS** (`gradium/phonon-31m-en`) via the official `ptts` package:
+1. **Unified Environment:** Phonon runs directly inside the main application environment (`.venv`) using a native compiled Rust engine with ARM NEON SIMD vectorization and Apple Silicon Metal GPU acceleration. No separate virtual environment or IPC daemon is required.
+2. **Resident Model Lifecycle:** The Phonon model is loaded once at startup and reused across requests. It consumes only ~185 MB of memory.
+3. **Streaming Playback:** `PhononTTSClient` streams 80ms (1920-sample) audio chunks at 24kHz with a time-to-first-audio latency of ~13ms. `AudioPlayer.play_stream()` feeds chunks directly to `sounddevice.OutputStream` without intermediate file buffering.
+4. **Native Fallback:** `NativeTTSClient` remains available as an instant zero-dependency fallback via `NOVA_TTS_ENGINE=native`.
 
 ### Sequential Voice Pipeline Orchestration (Phase 7)
 
@@ -157,8 +156,7 @@ To protect the main NOVA application environment from library incompatibilities:
 - **Audio Capture & Validation:** AudioRecorder captures microphone input; AudioValidator checks format, sample rate (16kHz), duration, and silence threshold.
 - **Speech-to-Text:** WhisperTranscriber converts audio to text, verifying non-empty transcription.
 - **Conversation & Memory:** ConversationManager handles memory extraction, intent classification, hybrid retrieval, ranking, prompt building, LLM generation (Ollama `qwen3:8b`), and exchange persistence in SQLite.
-- **Speech Synthesis:** Qwen3TTSClient synthesizes the assistant's response in the user's cloned voice.
-- **Audio Playback:** AudioPlayer plays the generated WAV file through macOS speakers.
+- **Speech Synthesis & Playback:** PhononTTSClient streams speech directly through AudioPlayer while concurrently saving audio to disk for persistence.
 - **State Machine:** Governed by `PipelineState` (`IDLE` -> `RECORDING` -> `TRANSCRIBING` -> `THINKING` -> `GENERATING_SPEECH` -> `PLAYING` -> `COMPLETED`).
 - **Concurrency & Failure Protection:** Guarded by `threading.Lock`. Downstream failures (e.g., TTS or audio player failure) preserve the stored conversation turn in SQLite without duplicating database records or re-running the LLM.
 
@@ -173,7 +171,7 @@ The desktop UI transforms NOVA into an intuitive graphical interface using **PyS
 
 2. **Progressive Message Milestones:**
    - In voice interactions, user speech is transcribed and emitted immediately via `on_user_text`, rendering the user message bubble in `ChatView` without waiting for the LLM.
-   - Assistant text is emitted immediately via `on_assistant_text` as soon as Ollama finishes generating, displaying the assistant message bubble while Qwen3-TTS synthesizes audio and AudioPlayer plays it.
+   - Assistant text is emitted immediately via `on_assistant_text` as soon as Ollama finishes generating, displaying the assistant message bubble while Phonon streams audio to AudioPlayer.
 
 3. **Dual Interaction Modes:**
    - **Voice Mode:** Triggered by the microphone button; captures microphone audio, runs STT, queries LLM/memory, synthesizes speech, and plays audio.

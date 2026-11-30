@@ -4,7 +4,7 @@ PROJECT NOVA — ARCHITECTURE, ROADMAP & PHASE TRACKING
 Project: NOVA (Neural Operated Voice Assistant)
 Platform: macOS (Apple Silicon M-Series)
 Core Tech: Python 3.11, PySide6, Sounddevice, Whisper, Ollama (Qwen3:8b, Nomic-Embed-Text),
-           Qwen3-TTS-MLX (1.7B Base), SQLite.
+           Gradium Phonon TTS (phonon-31m-en), SQLite.
 
 --------------------------------------------------------------------------------
 PHASE COMPLETION STATUS
@@ -38,12 +38,12 @@ PHASE COMPLETION STATUS
     - Full prompt verification tests
     - Dynamic retrieval path selection
 
-[x] Phase 6: Text-to-Speech (TTS) with Personal Voice Cloning
-    - Isolated virtual environment (.venv-tts) for Apple Silicon MLX
-    - Qwen/Qwen3-TTS-12Hz-1.7B-Base running via Qwen3-TTS-MLX
-    - Line-buffered JSON-lines IPC protocol between .venv and .venv-tts
-    - Zero-shot personal voice cloning with speaker embedding caching
-    - High-fidelity 24kHz speech generation (do_sample=True)
+[x] Phase 6: Text-to-Speech (TTS) Migration to Gradium Phonon
+    - Unified main virtual environment (.venv) via compiled Rust ptts runtime
+    - Gradium Phonon 31M English model (gradium/phonon-31m-en)
+    - Apple Silicon Metal GPU and ARM NEON SIMD vectorization (~185MB RSS)
+    - Streaming chunk generation (80ms chunks, ~13ms time-to-first-audio)
+    - High-fidelity 24kHz mono speech generation with Native macOS fallback
 
 [x] Phase 7: Complete Voice Pipeline Integration
     - Orchestration layer: VoicePipeline in src/nova/core/pipeline.py

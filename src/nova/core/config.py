@@ -50,10 +50,6 @@ class Settings:
     tts_engine: str = os.getenv("NOVA_TTS_ENGINE", "phonon")
     tts_voice_name: str = os.getenv("NOVA_TTS_VOICE_NAME", "Samantha")
     tts_rate: int = _get_int_env("NOVA_TTS_RATE", 165)
-    tts_model_name: str = os.getenv("NOVA_TTS_MODEL_NAME", "Qwen/Qwen3-TTS-12Hz-0.6B-Base")
-    tts_python_path: Optional[str] = os.getenv("NOVA_TTS_PYTHON_PATH", None)
-    tts_voice_audio_path: str = os.getenv("NOVA_TTS_VOICE_AUDIO_PATH", "assets/voice_reference.wav")
-    tts_voice_transcript: Optional[str] = os.getenv("NOVA_TTS_VOICE_TRANSCRIPT", None)
     tts_timeout: float = _get_float_env("NOVA_TTS_TIMEOUT", 120.0)
 
     # Phonon TTS Settings

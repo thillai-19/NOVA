@@ -157,7 +157,7 @@ class PipelineWorker(QObject):
         conversation_id: Optional[str] = None,
         text: str = "",
     ) -> None:
-        """Executes a text interaction reusing ConversationManager and Qwen3-TTS."""
+        """Executes a text interaction reusing ConversationManager and the configured TTS engine."""
         if self._is_shutting_down or self.pipeline is None:
             self.sig_interaction_error.emit("TEXT", "Pipeline is unavailable or shutting down.")
             return

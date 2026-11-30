@@ -74,7 +74,7 @@ def mock_components(tmp_path):
         text="Machine learning is a field of artificial intelligence.",
         processing_time=0.85,
         real_time_factor=0.30,
-        model_name="Qwen3-TTS",
+        model_name="Phonon-31M",
         voice_cloned=True,
     )
 

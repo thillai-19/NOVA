@@ -25,7 +25,6 @@ from nova.audio.validator import AudioValidator
 from nova.core.config import settings
 from nova.llm.conversation import ConversationManager
 from nova.stt.transcriber import SpeechToText
-from nova.tts.client import Qwen3TTSClient
 from nova.tts.models import VoiceReference, TTSEngine
 
 logger = logging.getLogger(__name__)
@@ -199,15 +198,7 @@ class VoicePipeline:
         # 5. TTS Engine Selection: phonon (default), native, or legacy Qwen3
         target_audio_dir = audio_dir or getattr(settings, "audio_dir", "data/audio")
         tts_engine_type = getattr(settings, "tts_engine", "phonon")
-        if tts_engine_type == "phonon":
-            from nova.tts.phonon_client import PhononTTSClient
-            tts = PhononTTSClient(
-                model_name=getattr(settings, "phonon_model_name", "gradium/phonon-31m-en"),
-                device=getattr(settings, "phonon_device", "auto"),
-                voice=getattr(settings, "phonon_voice", None),
-                output_dir=target_audio_dir,
-            )
-        elif tts_engine_type == "native":
+        if tts_engine_type == "native":
             from nova.tts.native_client import NativeTTSClient
             tts = NativeTTSClient(
                 voice_name=getattr(settings, "tts_voice_name", "Samantha"),
@@ -215,28 +206,16 @@ class VoicePipeline:
                 output_dir=target_audio_dir,
             )
         else:
-            from nova.tts.client import Qwen3TTSClient
-            from nova.tts.models import VoiceReference
-            ref_audio = voice_audio_path or settings.tts_voice_audio_path
-            if not Path(ref_audio).is_file() and Path("assets/voice_reference.wav").is_file():
-                ref_audio = "assets/voice_reference.wav"
-
-            ref_text = voice_transcript or settings.tts_voice_transcript
-            if not ref_text and ref_audio == "assets/voice_reference.wav":
-                ref_text = "Tell me everything that you remember about me."
-
-            default_voice = None
-            if Path(ref_audio).is_file():
-                default_voice = VoiceReference(
-                    audio_path=str(Path(ref_audio).resolve()),
-                    transcript=ref_text,
+            if tts_engine_type != "phonon":
+                logger.warning(
+                    f"Unknown TTS engine '{tts_engine_type}', defaulting to 'phonon'."
                 )
-
-            tts = Qwen3TTSClient(
-                model_name=settings.tts_model_name,
-                venv_python_path=settings.tts_python_path,
-                default_voice=default_voice,
-                worker_timeout=settings.tts_timeout,
+            from nova.tts.phonon_client import PhononTTSClient
+            tts = PhononTTSClient(
+                model_name=getattr(settings, "phonon_model_name", "gradium/phonon-31m-en"),
+                device=getattr(settings, "phonon_device", "auto"),
+                voice=getattr(settings, "phonon_voice", None),
+                output_dir=target_audio_dir,
             )
 
         return cls(
@@ -504,7 +483,7 @@ class VoicePipeline:
         """Executes a text-based interaction reusing the existing backend.
 
         Skips audio capture and STT, sending typed text to ConversationManager,
-        synthesizing speech via Qwen3TTSClient, and playing via AudioPlayer.
+        synthesizing speech via PhononTTSClient, and playing via AudioPlayer.
 
         Args:
             conversation_id: UUID of conversation. If None, creates a new one.

@@ -50,8 +50,7 @@ NOVA executes a sequential interaction pipeline that coordinates specialized loc
 | **Desktop UI** | PySide6 (Qt for Python) | Native desktop performance, custom dark-themed QSS interface, and clean asynchronous signal/slot threading. |
 | **LLM Inference** | Ollama (`qwen3:8b`) | Fast, local GGUF inference with structured prompt handling and zero cloud dependency. |
 | **Speech-to-Text** | Whisper CLI (`small.en`) | Accurate, robust offline English speech recognition with sub-second processing for typical conversational turns. |
-| **Text-to-Speech** | Native macOS Speech Synthesizer (`say` + `afconvert`) | Sub-second local speech synthesis (1-2s total) producing clean 24kHz WAV audio with natural system voices (e.g. Samantha) and zero GPU/model memory overhead. (Qwen3-TTS engine remains optionally available via `NOVA_TTS_ENGINE=qwen3`). |
-| **TTS Isolation** | Dedicated Virtualenv (`.venv-tts`) | Runs MLX and Qwen3-TTS in an isolated environment to prevent dependency conflicts with the main application; communicates via a line-buffered JSON-lines IPC protocol. |
+| **Text-to-Speech** | Gradium Phonon TTS (`phonon-31m-en`) | Ultra-fast local synthesis (~13ms TTFA, 0.06x RTF) with streaming chunk playback directly through `AudioPlayer`. Native macOS synthesis remains available via `NOVA_TTS_ENGINE=native`. |
 | **Memory Storage** | SQLite + FTS5 | Lightweight, embedded ACID persistence for conversations, entity memories, and full-text keyword indexing. |
 | **Vector Retrieval** | `nomic-embed-text` (768-d) | Local embedding model queried through Ollama, combined with BM25 keyword search via Reciprocal Rank Fusion (RRF). |
 | **Threading Model** | `PipelineWorker(QObject)` on `QThread` | Keeps the main GUI event loop entirely non-blocking. Audio I/O and model inference execute strictly on a worker thread. |
@@ -74,7 +73,7 @@ NOVA/
 │   ├── retrieval/                # Intent classification, embeddings, BM25, and hybrid ranking
 │   ├── storage/                  # SQLite schema, migrations, and repository layer
 │   ├── stt/                      # Whisper speech-to-text integration
-│   ├── tts/                      # Qwen3-TTS client, IPC protocol, and worker daemon
+│   ├── tts/                      # Phonon TTS client and native macOS fallback engine
 │   └── ui/                       # PySide6 desktop application, components, and dark theme
 ├── tests/                        # Automated unit, integration, and worker test suites
 ├── assets/                       # Audio references and static resources
@@ -111,17 +110,8 @@ NOVA/
    pip install -r requirements.txt
    ```
 
-3. **Set up the isolated TTS environment:**
-   ```bash
-   python3.11 -m venv .venv-tts
-   source .venv-tts/bin/activate
-   pip install mlx mlx-lm soundfile
-   pip install git+https://github.com/odiak/Qwen3-TTS-MLX.git
-   deactivate
-   ```
-
-4. **Configure environment (optional):**
-   Settings can be overridden via environment variables or a `.env` file (e.g., `NOVA_AUDIO_DEVICE_INDEX`, `NOVA_OLLAMA_MODEL`, `NOVA_TTS_MODEL`).
+3. **Configure environment (optional):**
+   Settings can be overridden via environment variables or a `.env` file (e.g., `NOVA_TTS_ENGINE=phonon`, `NOVA_PHONON_DEVICE=auto`, `NOVA_AUDIO_DEVICE_INDEX`).
 
 ---
 

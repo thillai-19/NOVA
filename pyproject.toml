@@ -12,6 +12,8 @@ requires-python = ">=3.11,<3.13"
 where = ["src"]
 
 [tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not integration'"
 markers = [
     "integration: marks tests as integration tests that require live external servers (deselect with '-m \"not integration\"')",
 ]

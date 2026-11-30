@@ -12,7 +12,7 @@ This document records the technologies selected for NOVA and the reasons behind 
 | Desktop UI | PySide6 | Native desktop application development |
 | LLM Runtime | Ollama | Run local language models |
 | Speech-to-Text | Whisper-based solution | Reliable speech recognition |
-| Text-to-Speech | Qwen3-TTS (12Hz 1.7B Base) on MLX | Natural speech synthesis with personal voice cloning |
+| Text-to-Speech | Gradium Phonon TTS (`phonon-31m-en`) | Ultra-fast local synthesis (~13ms TTFA, 0.06x RTF) with streaming playback |
 | Audio Processing | sounddevice, NumPy | Microphone and audio handling |
 | Version Control | Git and GitHub | Track and manage project changes |
 | Testing | Pytest | Automated testing |
@@ -31,8 +31,8 @@ Ollama will initially provide local LLM inference. This allows NOVA to run langu
 ### Whisper
 A Whisper-based solution will handle speech recognition. The exact implementation will be finalized during development.
 
-### Qwen3-TTS on Apple Silicon MLX
-`Qwen/Qwen3-TTS-12Hz-1.7B-Base` running on MLX (`Qwen3-TTS-MLX`) provides local, natural-sounding speech synthesis with zero cloud dependency and high-fidelity zero-shot personal voice cloning. The TTS engine executes inside an isolated Python virtualenv (`.venv-tts`) communicating via a lightweight JSON-lines IPC protocol, keeping the main application environment clean and dependency-conflict-free.
+### Gradium Phonon TTS on Apple Silicon
+`gradium/phonon-31m-en` running directly via `ptts` provides ultra-fast, lightweight (~185MB RSS), and fully local speech generation with native Apple Silicon Metal GPU acceleration and ARM NEON SIMD vectorization. Phonon streams 80ms audio chunks directly to `AudioPlayer` with a ~13ms time-to-first-audio latency, achieving an empirical 0.06x real-time factor (>16x faster than real-time). Native macOS synthesis remains supported as a zero-dependency fallback.
 
 ### Modular Design
 AI, STT, and TTS integrations should be replaceable. This will allow us to experiment with different providers without rewriting the application.
