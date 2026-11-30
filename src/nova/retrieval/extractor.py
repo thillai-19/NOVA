@@ -70,11 +70,7 @@ def extract_memories_from_text(text: str) -> list[tuple[str, str, int]]:
                 and candidate.lower() not in NON_NAME_WORDS
                 and len(candidate) > 1
             ):
-                # Recognize canonical spelling variants for Thillai / Tilay
-                if candidate.lower() in ("tilay", "thillai"):
-                    display_name = "Thillai (Tilay)"
-                else:
-                    display_name = candidate.capitalize()
+                display_name = candidate.capitalize()
                 memories.append(("general", f"User's name is {display_name}.", 5))
                 break
 

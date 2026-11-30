@@ -118,14 +118,14 @@ class MainWindow(QMainWindow):
         header_layout.addWidget(self.new_chat_btn)
 
         # Delete conversation button
-        self.delete_chat_btn = QPushButton("🗑 Delete Chat")
+        self.delete_chat_btn = QPushButton("Delete Chat")
         self.delete_chat_btn.setObjectName("HeaderDeleteButton")
         self.delete_chat_btn.setToolTip("Delete currently active chat")
         self.delete_chat_btn.clicked.connect(self._on_delete_chat)
         header_layout.addWidget(self.delete_chat_btn)
 
         # Reset all data button
-        self.reset_db_btn = QPushButton("🔄 Reset All Data")
+        self.reset_db_btn = QPushButton("Reset All Data")
         self.reset_db_btn.setObjectName("HeaderResetButton")
         self.reset_db_btn.setToolTip("Erase all conversations, messages, and memories to start completely fresh")
         self.reset_db_btn.clicked.connect(self._on_reset_db)

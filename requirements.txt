@@ -1,10 +1,22 @@
-PySide6
-numpy
-sounddevice
-soundfile
-python-dotenv
-ollama
-pytest
-huggingface_hub
-jiwer
+# NOVA - Core Application Dependencies
+
+# GUI Desktop Interface (Qt for Python)
+PySide6>=6.6.0
+
+# Audio Capture, Validation, Streaming Playback & File I/O
+sounddevice>=0.5.0
+soundfile>=0.12.0
+numpy>=1.26.0,<2.0.0
+
+# Local LLM & Dense Embeddings (Ollama)
+ollama>=0.4.0
+httpx>=0.27.0
+
+# Text-to-Speech Engine (Gradium Phonon TTS)
 ptts>=0.8.0
+
+# Configuration & Environment Management
+python-dotenv>=1.0.0
+
+# Testing & Verification
+pytest>=8.0.0
